@@ -90,7 +90,7 @@ jobs:
         id: flow-bucket
         if: ${{ !inputs.self }}
         env:
-          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "530a692589ce1ceb6bebc9a1fb39e9717af4c4d0" :deps/root "cli"}}}'
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "0dd2130648b000eef5eb373aa72e6c5f6b30cd5a" :deps/root "cli"}}}'
         run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
