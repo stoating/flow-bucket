@@ -50,4 +50,4 @@ runs:
       # The arguments are split into words, without globbing.
       run: |
         read -ra args <<< "$ARGS"
-        bb --config "$GITHUB_ACTION_PATH/../../../bb.edn" flow "$STAGE" "${args[@]}" --context "$CONTEXT" --overrides "$OVERRIDES"
+        bb --config "$GITHUB_ACTION_PATH/../../../../bb.edn" flow "$STAGE" "${args[@]}" --context "$CONTEXT" --overrides "$OVERRIDES"
