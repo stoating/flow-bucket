@@ -2,7 +2,8 @@
 .calva
 .clj-kondo
 .cpcache
-.lsp
+.lsp/*
+!.lsp/config.edn
 .nrepl-port
 .portal
 

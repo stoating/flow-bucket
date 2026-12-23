@@ -1,8 +1,7 @@
 (ns flow-bucket.release.01-prepare
   "Stage 1 of the release flow: take the version, check the config, fill the version in, check the repository can
    be released from, and take the checks to run."
-  (:require [bucket.spouts :as spouts]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [flow-bucket.log :as log]
             [fun-bucket.-base.path.core :as path]
@@ -19,7 +18,7 @@
   [{:keys [version] :as ctx}]
   (log/step "check the version")
   (-> (version/check :version version)
-      (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+      log/spill)
   ctx)
 
 (defn- version-file-problem
@@ -88,15 +87,15 @@
                    distinct
                    (into [notes]))]
     (-> (files/check-paths :root dir :paths paths :exist true)
-        (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error))))
+        log/spill))
   (let [found {:branch (-> (git/branch :dir dir)
-                           (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+                           log/spill)
                :changes (-> (git/status :untracked-files "no" :dir dir)
-                            (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+                            log/spill)
                :tag-here (-> (git/tag-exists :name tag :dir dir)
-                             (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+                             log/spill)
                :tag-on-origin (-> (git/tag-exists :name tag :remote "origin" :dir dir)
-                                  (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))}
+                                  log/spill)}
         problems (cond-> []
                    (not= branch (:branch found))
                    (conj (str "a release is made from " branch ", this is " (:branch found)))
@@ -127,7 +126,7 @@
   (let [chosen (-> (if (seq checks)
                      (checks/check :checks checks)
                      (checks/check :file (str (io/file dir checks-from))))
-                   (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))]
+                   log/spill)]
     (assoc ctx :checks chosen)))
 
 (defn main

@@ -1,10 +1,10 @@
 (ns flow-bucket.-core.context
   "The context: a map in an .edn file, handed from stage to stage."
-  (:require [bucket.spouts :as spouts]
-            [clojure.edn :as edn]
+  (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.pprint :as pprint]
             [clojure.string :as str]
+            [flow-bucket.log :as log]
             [fun-bucket.files.core :as files]))
 
 (def ^:private flow-name-pattern
@@ -21,7 +21,7 @@
 (defn read-file
   [path]
   (let [ctx (-> (files/read-edn :path path)
-                (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))]
+                log/spill)]
     (when-not (map? ctx)
       (-> (str path " holds no map: a context is a map")
           (ex-info {})

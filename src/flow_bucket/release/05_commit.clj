@@ -1,8 +1,7 @@
 (ns flow-bucket.release.05-commit
   "Stage 5 of the release flow (the publish job): commit the version files and tag the commit, here only.
    (The workflow then deploys: nothing is pushed until that worked.)"
-  (:require [bucket.spouts :as spouts]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [flow-bucket.log :as log]
             [fun-bucket.git.core :as git]))
 
@@ -18,18 +17,18 @@
     (let [paragraphs (->> (if (string? message) [message] message)
                           (mapv (partial with-version version)))]
       (-> (git/add :paths bumped :dir dir)
-          (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+          log/spill)
       (-> (git/commit :message paragraphs :committer committer :dir dir)
-          (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))))
+          log/spill)))
   ctx)
 
 (defn tag-the-commit
   [{:keys [dir tag version] :as ctx}]
   (log/step "tag the commit")
   (-> (git/tag :name tag :message (str "Release " version) :dir dir)
-      (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+      log/spill)
   (let [commit (-> (git/head :dir dir)
-                   (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))]
+                   log/spill)]
     (assoc ctx :commit commit)))
 
 (defn main

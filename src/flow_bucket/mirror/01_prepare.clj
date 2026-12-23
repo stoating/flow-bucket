@@ -1,8 +1,7 @@
 (ns flow-bucket.mirror.01-prepare
   "Stage 1 of the mirror flow: check the config, and note the commit being mirrored.
    (The workflow then checks the target out, the only step with the deploy key.)"
-  (:require [bucket.spouts :as spouts]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [flow-bucket.log :as log]
             [fun-bucket.-base.path.core :as path]
             [fun-bucket.github.core :as github]))
@@ -50,7 +49,7 @@
 (defn note-the-source
   [ctx]
   (log/step "note the commit being mirrored")
-  (let [source (-> (github/run-info) (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))]
+  (let [source (-> (github/run-info) log/spill)]
     (-> source
         (select-keys [:repository :sha])
         log/note)

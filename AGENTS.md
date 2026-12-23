@@ -57,7 +57,8 @@ actions, its folder of code (and tests), its defaults. What flows share is in
   release/              01-check (release/01-prepare, 02-bump, 03-run-checks, 04-report-checks), 02-commit (01-prepare,
                         02-bump, 05-commit), 03-publish (06-push, the GitHub release, cljdoc)
 src/flow_bucket/
-  log.clj               what a flow prints besides its calls' buckets: step (its name), note (data)
+  log.clj               what a flow prints: step (its name), spill (a call's logs and errors; gives its value,
+                        throws when it failed), note (data)
   _core/                the runner, not used by the flows:
     context.clj         the context: read-file, write-file, defaults (config/), deep-merge, read-overrides, changes
     stage.clj           bb flow: start (defaults, config, overrides become the context), run (one stage), -main;
@@ -90,9 +91,9 @@ in the file, each a plain function of the context returning the new one;
   [{:keys [dir branch tag] :as ctx}]
   (log/step "look at the repository")
   (let [current (-> (git/branch :dir dir)
-                    (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+                    log/spill)
         tagged? (-> (git/tag-exists :name tag :dir dir)
-                    (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))]
+                    log/spill)]
     (when (not= branch current)
       (throw (ex-info (str "a release is made from " branch ", this is " current) {})))
     (when tagged?
@@ -111,20 +112,21 @@ in the file, each a plain function of the context returning the new one;
 ```
 
 A step starts with `(log/step "what it does")`, calls fun-bucket, and
-spills each bucket it gets back with bucket's own `spouts/spill`, which
-gives its value: `:stdout [:logs :errors]` prints what the call logged (the
-git command it ran, the version it set) and its errors, not the value (the
-stage's `{:set ...}` shows what it kept), and `:throw-fn (spouts/throw-when
-:error)` stops the stage there when the call failed. When a step finds a reason to stop,
+spills each bucket it gets back with `log/spill`, which gives its value:
+it prints what the call logged (the git command it ran, the version it set)
+and its errors, not the value (the stage's `{:set ...}` shows what it kept),
+and stops the stage there when the call failed. It is bucket's
+`spouts/spill` with `:stdout [:logs :errors] :throw-fn (spouts/throw-when
+:error)`. When a step finds a reason to stop,
 it throws `(ex-info "why" {})`, plainly: the stage stops there and the
 runner prints why. `log/note` prints data (what a step found, why it did
-nothing). `checks/run` is spilled without a `:throw-fn`: its results
-are the value when a check failed, and the report stage fails then. Keep a
+nothing). `checks/run` is spilled with bucket's `spouts/spill` and no
+`:throw-fn`: its results are the value when a check failed, and the report stage fails then. Keep a
 step's logic with it, in its stage's file, private helpers included (a
 config check), even when another stage has something like it: a stage
 reads on its own, and repetition between flows is fine (the release's
 checks stages repeat the checks flow's). `_core/` is the runner: the flows
-use only `flow-bucket.log`, bucket's `spill` and fun-bucket. A stage taking
+use only `flow-bucket.log`, bucket's `spill` (for `checks/run`) and fun-bucket. A stage taking
 any number of arguments (`[ctx & ids]`) sets them itself, and removes the
 key when there are none, so an earlier run's are not taken. Write a call
 and what is done with its result as a pipeline, read top to bottom; when
@@ -132,7 +134,7 @@ the value goes on into the context, name it:
 
 ```clojure
 (let [commit (-> (git/head :dir dir)
-                 (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))]
+                 log/spill)]
   (assoc ctx :commit commit))
 ```
 
@@ -194,7 +196,7 @@ macros, nothing clever. Unlike bucket
 and fun-bucket, a failure here is an exception (`(throw (ex-info "why"
 {}))`): a stage is a script, and it stops at the first problem. The only
 buckets are the ones fun-bucket returns, printed and unwrapped with
-bucket's `spouts/spill`. The code must load and run in babashka as well as on the
+`log/spill` (bucket's `spouts/spill`). The code must load and run in babashka as well as on the
 JVM.
 
 ## Working on it

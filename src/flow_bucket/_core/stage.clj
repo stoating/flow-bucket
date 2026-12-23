@@ -1,8 +1,7 @@
 (ns flow-bucket.-core.stage
   "bb flow <stage>: reads the context, runs the stage on it, writes it back. A stage is a function of the context
    (and its arguments) returning the new one; when it throws, it failed, and the context it was given is handed on."
-  (:require [bucket.spouts :as spouts]
-            [clojure.data.json :as json]
+  (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [flow-bucket.-core.context :as context]
             [flow-bucket.log :as log]
@@ -24,7 +23,7 @@
       (assoc :flow {:name flow-name
                     :config config-path
                     :run (-> (github/run-info)
-                             (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+                             log/spill)
                     :stages []})))
 
 (defn stage-symbol
@@ -89,7 +88,7 @@
   (when (input/environment "GITHUB_OUTPUT")
     (-> (github/set-output :outputs {:context (json/write-str ctx :escape-slash false)
                                      :context-edn (binding [*print-namespace-maps* false] (pr-str ctx))})
-        (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))))
+        log/spill)))
 
 (defn- print-the-start
   [stage-name args]

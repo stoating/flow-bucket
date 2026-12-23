@@ -8,7 +8,7 @@
   [{:keys [checks only ids] :as ctx}]
   (log/step "run the checks")
   (let [chosen (-> (checks/check :checks checks :only (if (seq ids) ids only))
-                   (spouts/spill :stdout [:logs :errors] :throw-fn (spouts/throw-when :error)))
+                   log/spill)
         ;; every check runs, even after one failed, and the results are its value: no :throw-fn, the report
         ;; stage says how they went
         results (-> (checks/run :checks chosen)
