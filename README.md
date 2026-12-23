@@ -51,7 +51,9 @@ runs on `ubuntu-latest`), and the main job takes its runner, time limit and
 tool versions from it, then runs the rest of the stages.
 
 Each stage prints its logs and what it added to the context, then hands the
-context on to the next stage (`target/flow/context.edn`; the final one is the
+context on to the next stage (`target/flow/context.edn` here; on GitHub
+`.flow/run/context.edn`, beside flow-bucket's checkout, since the project's
+own build may clean `target/`, as a deploy's jar build does; the final one is the
 run's `flow-context` artifact; between jobs, the stage action's `context-edn`
 output). A later YAML step reads it from the stage action's `context` output:
 `fromJSON(steps.<id>.outputs.context).target`.
@@ -83,7 +85,11 @@ output). A later YAML step reads it from the stage action's `context` output:
   by default), its `:title`, with the `:assets` attached (e.g. the jar), and,
   when `:cljdoc` names the library, a request for cljdoc to build its docs.
   So the library's tests, and every dependency they load, never run where
-  the token is. A failed deploy leaves nothing pushed: run it again. The
+  the token is. A failed deploy leaves nothing pushed: run it again. A run
+  that failed after its deploy can be run again too: with `:library`
+  (`"group/artifact"`), `release/01-prepare` asks Clojars whether the
+  version is there already, and then the jar is only built (the `build`
+  input), not deployed, since Clojars never takes a version twice. The
   caller grants `contents: write` and `id-token: write`, and pins flow-bucket
   (the `@ref` in `uses`) to a tag or commit; flow-bucket's deps.edn pins the
   bucket and fun-bucket it runs with.

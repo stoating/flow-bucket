@@ -175,7 +175,9 @@ checkout with its key) holds secrets that never reach a stage.
 Debugging a failed run: a failed stage hands on the context it was given,
 so the context file holds what it started from, and its last `:flow
 :stages` entry names it, its arguments and why it failed. The workflow
-uploads `target/flow/` (the flow-context artifact; the run's summary says
+uploads `.flow/run/` (where the actions keep the context, not `target/`,
+which the project's own build may clean: a deploy's jar build does; the
+flow-context artifact; the run's summary says
 how to get it when a job failed). From the repository the flow ran in, at
 that commit, with flow-bucket next to it, run the stage again on it:
 

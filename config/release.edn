@@ -7,6 +7,8 @@
  :title "v{version}"              ; the GitHub release's title
  :assets []                       ; files attached to it, after the deploy, e.g. ["target/lib-{version}.jar"]
  :cljdoc nil                      ; "group/artifact": ask cljdoc to build the API docs; nil: don't
+ :library nil                     ; "group/artifact" on Clojars: when the version is there already (a release
+                                  ; run again after its deploy), build the jar but don't deploy; nil: always deploy
  :branch "main"                   ; a release is made only from this branch
  :dir "."                         ; the repository's folder
  :checks []                       ; run after the bump; empty: those of :checks-from

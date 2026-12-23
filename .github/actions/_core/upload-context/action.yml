@@ -15,7 +15,7 @@ description: Upload the context as an artifact; on a failure, say how to run the
 inputs:
   folder:
     description: The folder the stages write (the context file's)
-    default: target/flow
+    default: .flow/run
   name:
     description: The artifact's name
     default: flow-context

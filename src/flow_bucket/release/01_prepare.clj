@@ -11,7 +11,7 @@
             [fun-bucket.version.core :as version]))
 
 (def ^:private library-pattern
-  "A library's group/artifact, as cljdoc knows it: io.github.stoating/bucket."
+  "A library's group/artifact, as Clojars and cljdoc know it: io.github.stoating/bucket."
   #"[\w.-]+/[\w.-]+")
 
 (defn check-the-version
@@ -31,7 +31,7 @@
     (str "version file " path ": :before (not blank) and :after must be the text around the version")))
 
 (defn- config-problems
-  [{:keys [version-files notes tag title assets cljdoc branch dir message committer]}]
+  [{:keys [version-files notes tag title assets cljdoc library branch dir message committer]}]
   (concat
    (if (and (vector? version-files) (seq version-files))
      (keep version-file-problem version-files)
@@ -46,6 +46,8 @@
      [":assets must be a vector of paths in this repository, such as [\"target/lib-{version}.jar\"]"])
    (when-not (or (nil? cljdoc) (and (string? cljdoc) (re-matches library-pattern cljdoc)))
      [":cljdoc must be nil, or the library's \"group/artifact\" for cljdoc to build"])
+   (when-not (or (nil? library) (and (string? library) (re-matches library-pattern library)))
+     [":library must be nil, or the library's \"group/artifact\" on Clojars"])
    (when-not (and (string? branch) (-> branch str/blank? not))
      [":branch must name the branch a release is made from"])
    (when-not (and (string? dir) (-> dir str/blank? not))
@@ -79,7 +81,7 @@
     (merge ctx filled)))
 
 (defn look-at-the-repository
-  [{:keys [dir branch tag notes version-files] :as ctx}]
+  [{:keys [dir branch tag notes version-files library version] :as ctx}]
   (log/step "look at the repository")
   ;; the notes and version files there, and not links: a release would publish what a link points to
   (let [paths (->> version-files
@@ -95,7 +97,11 @@
                :tag-here (-> (git/tag-exists :name tag :dir dir)
                              log/spill)
                :tag-on-origin (-> (git/tag-exists :name tag :remote "origin" :dir dir)
-                                  log/spill)}
+                                  log/spill)
+               ;; on Clojars already: the deploy is skipped (Clojars never takes a version twice)
+               :published (when library
+                            (-> (version/published :library library :version version)
+                                log/spill))}
         problems (cond-> []
                    (not= branch (:branch found))
                    (conj (str "a release is made from " branch ", this is " (:branch found)))

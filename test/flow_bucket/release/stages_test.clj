@@ -13,7 +13,9 @@
             [flow-bucket.release.05-commit :as commit]
             [flow-bucket.release.06-push :as push]
             [flow-bucket.release.helpers :refer [context repo!]]
-            [fun-bucket.-base.input.core :as input]))
+            [bucket :as b]
+            [fun-bucket.-base.input.core :as input]
+            [fun-bucket.version.core :as version]))
 
 (defn- run-quietly [f & args]
   (:value (quietly (fn [] (apply f args)))))
@@ -29,7 +31,7 @@
            prepared (run-quietly prepare/main (context dir) "0.2.0")]
        (testing "prepare: the version taken, filled in, the repository found ready, the checks taken from :checks-from"
          (is (= {:version "0.2.0" :tag "v0.2.0" :notes "release-notes/0.2.0.md" :assets ["target/lib-0.2.0.jar"]
-                 :found {:branch "main" :changes [] :tag-here false :tag-on-origin false}}
+                 :found {:branch "main" :changes [] :tag-here false :tag-on-origin false :published nil}}
                 (select-keys prepared [:version :tag :notes :assets :found])))
          (is (= [:ok] (mapv :id (:checks prepared)))))
        (let [bumped (run-quietly bump/main prepared)]
@@ -52,6 +54,25 @@
                (let [_pushed (run-quietly push/main committed)]
                  (is (= "v0.2.0" (str/trim (git! remote "tag" "--list"))))
                  (is (= (str/trim (git! dir "rev-parse" "HEAD")) (str/trim (git! remote "rev-parse" "main")))))))))))))
+
+(deftest prepare-asks-clojars
+  (off-github
+   (fn []
+     (let [{:keys [dir]} (repo!)
+           asked (atom [])]
+       (with-redefs [version/published (fn [& args]
+                                         (swap! asked conj (apply hash-map args))
+                                         (b/grab true))]
+         (testing "with :library: whether the version is on Clojars already, in :found"
+           (is (true? (-> (run-quietly prepare/main (assoc (context dir) :library "x/lib") "0.2.0")
+                          :found :published)))
+           (is (= [{:library "x/lib" :version "0.2.0"}] @asked)))
+         (testing "without: not asked"
+           (is (nil? (-> (run-quietly prepare/main (context dir) "0.2.0") :found :published)))
+           (is (= 1 (count @asked)))))
+       (testing "edge: a :library that is not group/artifact stops it"
+         (is (thrown-with-msg? clojure.lang.ExceptionInfo #":library must be"
+                               (run-quietly prepare/main (assoc (context dir) :library "lib") "0.2.0"))))))))
 
 (deftest prepare-stops
   (off-github

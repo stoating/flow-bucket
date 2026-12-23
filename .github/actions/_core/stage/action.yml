@@ -23,8 +23,10 @@ inputs:
     description: The stage's arguments, separated by spaces (start takes the flow and the config's path)
     default: ""
   context:
-    description: The context file the stages hand on
-    default: target/flow/context.edn
+    description: >-
+      The context file the stages hand on: in .flow/, beside flow-bucket, as the project's own build may clean
+      target/ (a deploy's jar build does)
+    default: .flow/run/context.edn
   overrides:
     description: An EDN map merged over the context after the stage, winning over everything (e.g. a manual run's)
     default: ""

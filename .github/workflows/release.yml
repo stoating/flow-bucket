@@ -56,7 +56,10 @@
 #   and release/03-publish: release/06-push (the branch and the tag), the GitHub
 #   release (:assets attached), and, when :cljdoc names the library, a
 #   request for cljdoc to build its docs. The deploy comes before the push,
-#   so a failed deploy leaves nothing pushed: run it again.
+#   so a failed deploy leaves nothing pushed: run it again. A run that failed
+#   after the deploy can be run again too: with the config's :library,
+#   release/01-prepare finds the version on Clojars, and the jar is only
+#   built (the build input), not deployed again.
 #
 # Every action is pinned to a commit, and the code the stages run comes from
 # the flow-bucket commit in uses (the start job learns it from its OIDC token,
@@ -85,6 +88,12 @@ on:
         description: The command that builds and deploys the jar (no shell; split at spaces)
         type: string
         default: clojure -T:build deploy
+      build:
+        description: >-
+          The command that only builds the jar (no shell; split at spaces), run instead of the deploy when the
+          version is on Clojars already (the config's :library; a release resumed after its deploy)
+        type: string
+        default: clojure -T:build jar
       environment:
         description: The GitHub environment holding the Clojars secrets, with its protection rules
         type: string
@@ -124,7 +133,7 @@ jobs:
       - name: Find flow-bucket's commit
         id: flow-bucket
         env:
-          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "321606ec0a16e1994bbbe7fc48e149f98985e097" :deps/root "cli"}}}'
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "530a692589ce1ceb6bebc9a1fb39e9717af4c4d0" :deps/root "cli"}}}'
         run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -199,13 +208,15 @@ jobs:
           context: ${{ needs.start.outputs.context }}
           context-edn: ${{ needs.start.outputs.context-edn }}
           cache: "false"
-      - uses: ./.flow/flow-bucket/.github/actions/release/02-commit
+      - id: commit
+        uses: ./.flow/flow-bucket/.github/actions/release/02-commit
         with:
           version: ${{ inputs.version }}
 
       # The only step that sees the Clojars token. The command is split into
       # words and run as they are: no globbing, no evaluation of its text.
       - name: Deploy to Clojars
+        if: ${{ !fromJSON(steps.commit.outputs.context).found.published }}
         shell: bash
         env:
           CLOJARS_USERNAME: ${{ secrets.clojars-username }}
@@ -214,6 +225,18 @@ jobs:
         run: |
           read -ra deploy <<< "$DEPLOY"
           "${deploy[@]}"
+
+      # When release/01-prepare found the version on Clojars already (a release
+      # that failed after its deploy, run again), only the jar is built, for
+      # the GitHub release: Clojars never takes a version twice.
+      - name: Build the jar (the version is on Clojars already)
+        if: ${{ fromJSON(steps.commit.outputs.context).found.published }}
+        shell: bash
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          read -ra build <<< "$BUILD"
+          "${build[@]}"
 
       - uses: ./.flow/flow-bucket/.github/actions/release/03-publish
         with:

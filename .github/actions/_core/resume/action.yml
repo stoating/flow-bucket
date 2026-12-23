@@ -21,8 +21,8 @@ inputs:
     description: "The context, as one line of EDN (the start job's context-edn output): written to the context file"
     required: true
   context-file:
-    description: The context file the stages hand on
-    default: target/flow/context.edn
+    description: "The context file the stages hand on (in .flow/: the project's build may clean target/)"
+    default: .flow/run/context.edn
   cache:
     description: Restore and save the dependency cache; "false" in a job that holds a secret
     default: "true"
