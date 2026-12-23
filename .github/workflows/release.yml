@@ -52,9 +52,9 @@
 #   so a failed deploy leaves nothing pushed: run it again.
 #
 # Every action is pinned to a commit, and the code the stages run comes from
-# the refs given here (flow-bucket-ref, bucket-ref, fun-bucket-ref): pin them
-# to tags or commits too, so that no later push to those repositories reaches
-# the Clojars token.
+# flow-bucket-ref (bucket and fun-bucket are pinned in its deps.edn): pin it,
+# and the @ref in uses, to a tag or commit too, so that no later push to those
+# repositories reaches the Clojars token.
 
 name: Release
 
@@ -85,14 +85,6 @@ on:
         description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
         type: string
         default: main
-      bucket-ref:
-        description: The bucket version flow-bucket runs with
-        type: string
-        default: main
-      fun-bucket-ref:
-        description: The fun-bucket version flow-bucket runs with
-        type: string
-        default: main
 
 permissions:
   contents: read
@@ -120,8 +112,6 @@ jobs:
           flow: release
           config: ${{ inputs.config }}
           overrides: ${{ inputs.overrides }}
-          bucket-ref: ${{ inputs.bucket-ref }}
-          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
 
   check:
     needs: start
@@ -145,8 +135,6 @@ jobs:
         with:
           context: ${{ needs.start.outputs.context }}
           context-edn: ${{ needs.start.outputs.context-edn }}
-          bucket-ref: ${{ inputs.bucket-ref }}
-          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
       - uses: ./.flow/flow-bucket/.github/actions/release/01-check
         with:
           version: ${{ inputs.version }}
@@ -180,8 +168,6 @@ jobs:
         with:
           context: ${{ needs.start.outputs.context }}
           context-edn: ${{ needs.start.outputs.context-edn }}
-          bucket-ref: ${{ inputs.bucket-ref }}
-          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
           cache: "false"
       - uses: ./.flow/flow-bucket/.github/actions/release/02-commit
         with:

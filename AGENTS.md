@@ -215,10 +215,11 @@ bash, so they don't depend on the platform's shell.
 - Run a flow locally from the repository it checks:
   `bb --config ../flow-bucket/bb.edn flow start checks .github/flow/checks.edn`, then
   `... flow checks/01-run` (or `checks/01-run jvm lint`) and `... flow checks/02-report`.
-- bucket and fun-bucket come from the sibling checkouts (`:local/root` in
-  deps.edn), and the reusable workflows check them out next to flow-bucket
-  for the same reason. When both are released, switch to `:mvn/version` and
-  drop those checkouts.
+- bucket and fun-bucket are pinned in deps.edn: fun-bucket (internal, not
+  on Clojars) by its git tag and commit, bucket by commit until its next
+  release is on Clojars (then `:mvn/version`). fun-bucket pins the same
+  bucket: move both together. A change to either reaches flow-bucket only
+  when the pin moves (push it, tag fun-bucket, then update deps.edn).
 - REPL: `clojure -M:nrepl` (or `devenv up`) starts nREPL with CIDER
   middleware and writes `.nrepl-port`; clojure-mcp (the `:mcp` alias)
   connects through it. Each developer lists their agents in

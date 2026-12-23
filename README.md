@@ -80,9 +80,9 @@ output). A later YAML step reads it from the stage action's `context` output:
   when `:cljdoc` names the library, a request for cljdoc to build its docs.
   So the library's tests, and every dependency they load, never run where
   the token is. A failed deploy leaves nothing pushed: run it again. The
-  caller grants `contents: write`, and pins flow-bucket, and the bucket and
-  fun-bucket it runs with (`flow-bucket-ref`, `bucket-ref`,
-  `fun-bucket-ref`), to commits.
+  caller grants `contents: write`, and pins flow-bucket (the `@ref` in
+  `uses` and `flow-bucket-ref`) to a tag or commit; flow-bucket's deps.edn
+  pins the bucket and fun-bucket it runs with.
 
 Each flow's jobs are a short list of flow-bucket's actions. The shared ones
 are in `.github/actions/_core/`: `start` (the start job: set up, make the

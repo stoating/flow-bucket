@@ -1,6 +1,0 @@
-;; clojure-lsp. bucket and fun-bucket are :local/root dependencies until they are released, and
-;; clojure-lsp never re-reads a dependency's cached analysis when its files change (only when the
-;; classpath does), so their docstrings went stale. As source paths they are analyzed afresh at
-;; each start. Listing :source-paths replaces the ones clojure-lsp finds in deps.edn: keep ours.
-;; Drop the sibling paths when flow-bucket uses the released versions (:mvn/version).
-{:source-paths #{"src" "config" "test" "bb" "../bucket/src" "../fun-bucket/src"}}

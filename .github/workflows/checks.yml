@@ -55,14 +55,6 @@ on:
         description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
         type: string
         default: main
-      bucket-ref:
-        description: The bucket version flow-bucket runs with
-        type: string
-        default: main
-      fun-bucket-ref:
-        description: The fun-bucket version flow-bucket runs with
-        type: string
-        default: main
       self:
         description: True when the caller is flow-bucket itself; the stages then run from the commit under test
         type: boolean
@@ -100,8 +92,6 @@ jobs:
           flow: checks
           config: ${{ inputs.config }}
           overrides: ${{ inputs.overrides }}
-          bucket-ref: ${{ inputs.bucket-ref }}
-          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
 
   checks:
     needs: start
@@ -128,8 +118,6 @@ jobs:
         with:
           context: ${{ needs.start.outputs.context }}
           context-edn: ${{ needs.start.outputs.context-edn }}
-          bucket-ref: ${{ inputs.bucket-ref }}
-          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
       - uses: ./.flow/flow-bucket/.github/actions/checks/01-run
       - name: Upload the context
         if: ${{ !cancelled() }}

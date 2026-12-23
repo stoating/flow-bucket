@@ -16,12 +16,6 @@ inputs:
   overrides:
     description: An EDN map over the config, winning over everything; empty for none
     default: ""
-  bucket-ref:
-    description: The bucket version flow-bucket runs with
-    default: main
-  fun-bucket-ref:
-    description: The fun-bucket version flow-bucket runs with
-    default: main
 
 outputs:
   context:
@@ -35,9 +29,6 @@ runs:
   using: composite
   steps:
     - uses: ./.flow/flow-bucket/.github/actions/_core/setup
-      with:
-        bucket-ref: ${{ inputs.bucket-ref }}
-        fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
     - id: start
       uses: ./.flow/flow-bucket/.github/actions/_core/stage
       with:
