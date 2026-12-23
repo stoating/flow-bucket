@@ -3,7 +3,7 @@
 {:deps {io.github.stoating/bucket     {:git/url "https://github.com/stoating/bucket.git"
                                        :git/sha "fc5dc91ed1d8d91cb0ad2001ff2ce4b34a00c134"}
         io.github.stoating/fun-bucket {:git/url "https://github.com/stoating/fun-bucket.git"
-                                       :git/sha "9da0ea1054bc560656179c52a1eeabf6d8b6af74"}
+                                       :git/sha "321606ec0a16e1994bbbe7fc48e149f98985e097"}
         org.clojure/clojure           {:mvn/version "1.12.8"}
         org.clojure/data.json         {:mvn/version "2.5.1"}}
 

@@ -18,7 +18,10 @@
 #           description: EDN over the config
 #   jobs:
 #     mirror:
-#       uses: stoating/flow-bucket/.github/workflows/mirror.yml@main
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: stoating/flow-bucket/.github/workflows/mirror.yml@<tag or commit>
 #       with:
 #         config: .github/flow/sync-skill.edn
 #         overrides: ${{ inputs.overrides || '' }}
@@ -31,6 +34,9 @@
 # are none). The start job builds it: a job's runner is fixed before its
 # steps run, so the mirror job takes its runner (:runs-on), time limit
 # (:timeout-minutes) and tools (:tools) from what start hands on.
+#
+# The stages run from the flow-bucket commit in uses: the start job learns it
+# from its OIDC token (so the caller grants id-token: write) and hands it on.
 #
 # The steps are flow-bucket's actions: _core/start (the context), then in the
 # mirror job _core/resume (the tools, the context; no dependency cache, as
@@ -54,10 +60,6 @@ on:
         description: An EDN map over the config, winning over everything (e.g. a manual run's); empty for none
         type: string
         default: ""
-      flow-bucket-ref:
-        description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
-        type: string
-        default: main
     secrets:
       deploy-key:
         description: The private half of a deploy key with write access to the target repository
@@ -69,18 +71,37 @@ permissions:
 jobs:
   start:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       context: ${{ steps.start.outputs.context }}
       context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
     steps:
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "321606ec0a16e1994bbbe7fc48e149f98985e097" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check out flow-bucket
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - id: start
@@ -101,8 +122,8 @@ jobs:
       - name: Check out flow-bucket
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - uses: ./.flow/flow-bucket/.github/actions/_core/resume

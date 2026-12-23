@@ -17,7 +17,10 @@
 #           description: EDN over the config, e.g. {:only [:jvm]}
 #   jobs:
 #     checks:
-#       uses: stoating/flow-bucket/.github/workflows/checks.yml@main
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: stoating/flow-bucket/.github/workflows/checks.yml@<tag or commit>
 #       with:
 #         config: .github/flow/checks.edn
 #         overrides: ${{ inputs.overrides || '' }}
@@ -28,9 +31,11 @@
 # before its steps run, so the checks job takes its runner (:runs-on), time
 # limit (:timeout-minutes) and tools (:tools) from what start hands on.
 #
+# The stages run from the flow-bucket commit in uses: the start job learns it
+# from its OIDC token (so the caller grants id-token: write) and hands it on.
 # flow-bucket checks itself with this workflow too (uses:
 # ./.github/workflows/checks.yml, with self: true): then the stages run from
-# the commit under test, not from flow-bucket-ref.
+# the commit under test.
 #
 # The steps are flow-bucket's actions: _core/start (the context), then in the
 # checks job _core/resume (the tools, the context) and checks/01-run, whose
@@ -51,10 +56,6 @@ on:
         description: An EDN map over the config, winning over everything (e.g. a manual run's); empty for none
         type: string
         default: ""
-      flow-bucket-ref:
-        description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
-        type: string
-        default: main
       self:
         description: True when the caller is flow-bucket itself; the stages then run from the commit under test
         type: boolean
@@ -66,10 +67,31 @@ permissions:
 jobs:
   start:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       context: ${{ steps.start.outputs.context }}
       context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
     steps:
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        if: ${{ !inputs.self }}
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        if: ${{ !inputs.self }}
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "321606ec0a16e1994bbbe7fc48e149f98985e097" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -77,8 +99,8 @@ jobs:
         if: ${{ !inputs.self }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - name: Use this commit's flow-bucket
@@ -105,8 +127,8 @@ jobs:
         if: ${{ !inputs.self }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - name: Use this commit's flow-bucket

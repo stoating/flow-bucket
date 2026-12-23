@@ -8,10 +8,21 @@
   test:bb
   {:doc "Run the tests of the babashka scripts in bb/"
    :requires ([clojure.test :as t]
-              [agent-config-test])
-   :task (let [{:keys [fail error]} (t/run-tests 'agent-config-test)]
+              [agent-config-test]
+              [fun-bucket-pin-test])
+   :task (let [{:keys [fail error]} (t/run-tests 'agent-config-test 'fun-bucket-pin-test)]
            (when (pos? (+ fail error))
              (System/exit 1)))}
+
+  pin:sync
+  {:doc "Write the fun-bucket commit deps.edn pins into the workflows, where they run fb before flow-bucket is there"
+   :requires ([fun-bucket-pin])
+   :task (fun-bucket-pin/sync!)}
+
+  pin:check
+  {:doc "Fail when a workflow runs fb from another fun-bucket commit than deps.edn pins (CI)"
+   :requires ([fun-bucket-pin])
+   :task (fun-bucket-pin/check!)}
 
   flow
   {:doc "Run a stage of a flow on target/flow/context.edn: bb flow start <flow> <config.edn> [--overrides edn], bb flow checks/01-run, bb flow checks/02-report"

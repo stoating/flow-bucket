@@ -72,8 +72,9 @@ config/                 the defaults, on the classpath: _core.edn (every flow), 
 test/flow_bucket/       mirrors src, one test file per namespace (real git commands and repositories, temporary
                         folders); helpers/ (temp, repos), and a flow's own helpers.clj (mirror/fixture too)
 bb/                     babashka scripts for developers (agent_config: connect agents to clojure-mcp; lib_tests: the
-                        test suite under babashka); bb.edn runs them
-.github/flow/           checks.edn (the checks CI runs: both test suites, the bb/ tests, lint)
+                        test suite under babashka; fun_bucket_pin: pin:sync, pin:check, the workflows' fb commit
+                        the same as deps.edn's); bb.edn runs them
+.github/flow/           checks.edn (the checks CI runs: both test suites, the bb/ tests, the fb pin, lint)
 .github/dependabot.yml  weekly pull requests moving the actions' commit pins (every action is pinned to a commit)
 ```
 
@@ -219,7 +220,8 @@ bash, so they don't depend on the platform's shell.
   on Clojars) by its git tag and commit, bucket by commit until its next
   release is on Clojars (then `:mvn/version`). fun-bucket pins the same
   bucket: move both together. A change to either reaches flow-bucket only
-  when the pin moves (push it, tag fun-bucket, then update deps.edn).
+  when the pin moves (push it, tag fun-bucket, then update deps.edn and run
+  `bb pin:sync`).
 - REPL: `clojure -M:nrepl` (or `devenv up`) starts nREPL with CIDER
   middleware and writes `.nrepl-port`; clojure-mcp (the `:mcp` alias)
   connects through it. Each developer lists their agents in
@@ -229,6 +231,16 @@ bash, so they don't depend on the platform's shell.
   `bb/agent_config.clj`: keep them in step.
 - The devenv setup and bb/ scripts are copies of bucket's. A fix to them
   probably belongs in all three repositories.
+- A workflow learns which flow-bucket commit it is (the caller's `@ref` in
+  `uses`) from its start job's OIDC token (`job_workflow_ref`,
+  `job_workflow_sha`), since GitHub gives a called workflow no context of its
+  own: callers grant `id-token: write` and pass no ref. fun-bucket's `fb
+  github workflow-commit` reads it, run by bb from the fun-bucket commit
+  deps.edn pins (`:deps/root "cli"`), before flow-bucket is checked out: no
+  shell in the workflows. `bb pin:sync` writes that commit into checks.yml,
+  mirror.yml and release.yml; `bb pin:check` (CI) fails when they differ.
+  Only the start job asks for the token; later jobs get the commit from its
+  outputs.
 - CI: test.yml calls this repository's own checks.yml (`uses: ./...`, `self:
   true`), so a change to a flow is checked by that same change: the stages
   run from the commit under test, not from main. The checks are in

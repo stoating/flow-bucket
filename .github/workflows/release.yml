@@ -24,11 +24,11 @@
 #     release:
 #       permissions:
 #         contents: write
+#         id-token: write
 #       uses: stoating/flow-bucket/.github/workflows/release.yml@<tag or commit>
 #       with:
 #         config: .github/flow/release.edn
 #         version: ${{ inputs.version }}
-#         flow-bucket-ref: <the same tag or commit>
 #
 # (no secrets passed: the publish job reads them from its environment).
 #
@@ -52,9 +52,10 @@
 #   so a failed deploy leaves nothing pushed: run it again.
 #
 # Every action is pinned to a commit, and the code the stages run comes from
-# flow-bucket-ref (bucket and fun-bucket are pinned in its deps.edn): pin it,
-# and the @ref in uses, to a tag or commit too, so that no later push to those
-# repositories reaches the Clojars token.
+# the flow-bucket commit in uses (the start job learns it from its OIDC token,
+# hence id-token: write; bucket and fun-bucket are pinned in its deps.edn):
+# pin uses to a tag or commit too, so that no later push to those repositories
+# reaches the Clojars token. Only the start job asks for the OIDC token.
 
 name: Release
 
@@ -81,10 +82,6 @@ on:
         description: The GitHub environment holding CLOJARS_USERNAME and CLOJARS_TOKEN, with its protection rules
         type: string
         default: release
-      flow-bucket-ref:
-        description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
-        type: string
-        default: main
 
 permissions:
   contents: read
@@ -92,18 +89,37 @@ permissions:
 jobs:
   start:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       context: ${{ steps.start.outputs.context }}
       context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
     steps:
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "321606ec0a16e1994bbbe7fc48e149f98985e097" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check out flow-bucket
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - id: start
@@ -127,8 +143,8 @@ jobs:
       - name: Check out flow-bucket
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - uses: ./.flow/flow-bucket/.github/actions/_core/resume
@@ -160,8 +176,8 @@ jobs:
       - name: Check out flow-bucket
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: stoating/flow-bucket
-          ref: ${{ inputs.flow-bucket-ref }}
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
           path: .flow/flow-bucket
           persist-credentials: false
       - uses: ./.flow/flow-bucket/.github/actions/_core/resume

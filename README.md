@@ -25,7 +25,10 @@ on:
         default: ""
 jobs:
   checks:
-    uses: stoating/flow-bucket/.github/workflows/checks.yml@main
+    permissions:
+      contents: read
+      id-token: write   # flow-bucket's start job reads which commit of it runs
+    uses: stoating/flow-bucket/.github/workflows/checks.yml@<tag or commit>
     with:
       config: .github/flow/checks.edn
       overrides: ${{ inputs.overrides || '' }}
@@ -80,9 +83,9 @@ output). A later YAML step reads it from the stage action's `context` output:
   when `:cljdoc` names the library, a request for cljdoc to build its docs.
   So the library's tests, and every dependency they load, never run where
   the token is. A failed deploy leaves nothing pushed: run it again. The
-  caller grants `contents: write`, and pins flow-bucket (the `@ref` in
-  `uses` and `flow-bucket-ref`) to a tag or commit; flow-bucket's deps.edn
-  pins the bucket and fun-bucket it runs with.
+  caller grants `contents: write` and `id-token: write`, and pins flow-bucket
+  (the `@ref` in `uses`) to a tag or commit; flow-bucket's deps.edn pins the
+  bucket and fun-bucket it runs with.
 
 Each flow's jobs are a short list of flow-bucket's actions. The shared ones
 are in `.github/actions/_core/`: `start` (the start job: set up, make the
