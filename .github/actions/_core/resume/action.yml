@@ -1,0 +1,55 @@
+# The first step of a flow's main job, after the checkouts: set up the tools
+# the context names, and write the context the start job handed on to the
+# context file, for the stages after it.
+#
+#   main:
+#     needs: start
+#     steps:
+#       - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+#         with:
+#           context: ${{ needs.start.outputs.context }}
+#           context-edn: ${{ needs.start.outputs.context-edn }}
+
+name: flow-bucket resume
+description: Set up the tools the context names, and write the context an earlier job handed on to the context file
+
+inputs:
+  context:
+    description: "The context, as JSON (the start job's context output): its :tools are installed"
+    required: true
+  context-edn:
+    description: "The context, as one line of EDN (the start job's context-edn output): written to the context file"
+    required: true
+  context-file:
+    description: The context file the stages hand on
+    default: target/flow/context.edn
+  bucket-ref:
+    description: The bucket version flow-bucket runs with
+    default: main
+  fun-bucket-ref:
+    description: The fun-bucket version flow-bucket runs with
+    default: main
+  cache:
+    description: Restore and save the dependency cache; "false" in a job that holds a secret
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.flow/flow-bucket/.github/actions/_core/setup
+      with:
+        java-version: ${{ fromJSON(inputs.context).tools.java }}
+        clojure-cli: ${{ fromJSON(inputs.context).tools['clojure-cli'] }}
+        bb: ${{ fromJSON(inputs.context).tools.bb }}
+        clj-kondo: ${{ fromJSON(inputs.context).tools['clj-kondo'] }}
+        bucket-ref: ${{ inputs.bucket-ref }}
+        fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+        cache: ${{ inputs.cache }}
+    - name: Write the context
+      shell: bash
+      env:
+        CONTEXT_EDN: ${{ inputs.context-edn }}
+        CONTEXT: ${{ inputs.context-file }}
+      run: |
+        mkdir -p "$(dirname "$CONTEXT")"
+        printf '%s\n' "$CONTEXT_EDN" > "$CONTEXT"

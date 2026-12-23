@@ -1,0 +1,21 @@
+# The mirror flow, once the target is checked out: make it a copy, commit what
+# changed, push it (with the key the checkout left in its git config).
+
+name: flow-bucket mirror publish
+description: Copy into the target's checkout, commit what changed, and push it
+
+runs:
+  using: composite
+  steps:
+    - name: mirror/02-copy
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: mirror/02-copy
+    - name: mirror/03-commit
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: mirror/03-commit
+    - name: mirror/04-push
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: mirror/04-push

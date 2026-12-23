@@ -1,0 +1,5 @@
+;; The checks flow's defaults, under the repository's config
+;; (e.g. .github/flow/checks.edn).
+{:checks []                       ; [{:id :jvm :name "Tests on the JVM" :run ["clojure" "-M:test"]} ...]
+ :only []                         ; the ids to run, e.g. [:jvm :lint]; empty for all
+ :summary {:title "Checks"}}      ; the heading of the results in the run's summary

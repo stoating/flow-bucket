@@ -1,0 +1,14 @@
+# Keeps the actions the workflows and the shared actions use up to date. They
+# are pinned to commits; Dependabot proposes the next commit, with its version
+# in the comment, as a pull request to review.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

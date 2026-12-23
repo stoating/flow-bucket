@@ -1,0 +1,41 @@
+# The release flow's publish job, after the deploy: push the commit and the
+# tag, publish the GitHub release from the notes (the :assets attached), and,
+# when :cljdoc names the library, ask cljdoc to build its docs. The run's own
+# token pushes (the checkout left it in git's config) and creates the release.
+
+name: flow-bucket release publish
+description: Push the release commit and tag, publish the GitHub release, ask cljdoc to build the docs
+
+inputs:
+  token:
+    description: The token that creates the GitHub release (the run's own)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: release/06-push
+      id: push
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/06-push
+    # The assets are split into paths, one per word, without globbing.
+    - name: Publish the GitHub release
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ fromJSON(steps.push.outputs.context).tag }}
+        TITLE: ${{ fromJSON(steps.push.outputs.context).title }}
+        NOTES: ${{ fromJSON(steps.push.outputs.context).notes }}
+        ASSETS: ${{ join(fromJSON(steps.push.outputs.context).assets, ' ') }}
+      run: |
+        read -ra assets <<< "$ASSETS"
+        gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES" --verify-tag "${assets[@]}"
+
+    - name: Ask cljdoc to build the API docs
+      if: ${{ fromJSON(steps.push.outputs.context).cljdoc }}
+      shell: bash
+      env:
+        PROJECT: ${{ fromJSON(steps.push.outputs.context).cljdoc }}
+        VERSION: ${{ fromJSON(steps.push.outputs.context).version }}
+      run: curl -fsS -X POST https://cljdoc.org/api/request-build2 --data-urlencode "project=$PROJECT" --data-urlencode "version=$VERSION" -o /dev/null

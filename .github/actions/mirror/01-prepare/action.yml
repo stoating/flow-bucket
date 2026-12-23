@@ -1,0 +1,21 @@
+# The mirror flow, before the target is checked out: check the context and
+# note the commit being mirrored. Its context output names the target and
+# the folder to check it out in, for the workflow's checkout (the only step
+# with the deploy key).
+
+name: flow-bucket mirror prepare
+description: Check the mirror's context and note the commit being mirrored
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.prepare.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: mirror/01-prepare
+      id: prepare
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: mirror/01-prepare

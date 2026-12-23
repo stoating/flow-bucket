@@ -1,0 +1,36 @@
+{:paths ["bb"]
+ :tasks
+ {agent-config
+  {:doc "Connect coding agents to clojure-mcp: bb agent-config claude codex copilot gemini"
+   :requires ([agent-config])
+   :task (apply agent-config/-main *command-line-args*)}
+
+  test:bb
+  {:doc "Run the tests of the babashka scripts in bb/"
+   :requires ([clojure.test :as t]
+              [agent-config-test])
+   :task (let [{:keys [fail error]} (t/run-tests 'agent-config-test)]
+           (when (pos? (+ fail error))
+             (System/exit 1)))}
+
+  flow
+  {:doc "Run a stage of a flow on target/flow/context.edn: bb flow start <flow> <config.edn> [--overrides edn], bb flow checks/01-run, bb flow checks/02-report"
+   :extra-deps {io.github.stoating/flow-bucket {:local/root "."}}
+   :requires ([flow-bucket.-core.stage :as stage])
+   :task (apply stage/-main *command-line-args*)}
+
+  flow-run
+  {:doc "Run a whole flow here, as its workflow does, up to the first stage that publishes: bb flow-run checks .github/flow/checks.edn [args] [--until stage]"
+   :extra-deps {io.github.stoating/flow-bucket {:local/root "."}}
+   :requires ([flow-bucket.-core.flow :as flow])
+   :task (apply flow/-main *command-line-args*)}
+
+
+
+
+  test:lib
+  {:doc "Run the tests under babashka (skips the JVM-only *_jvm_test.clj files)"
+   :extra-deps {io.github.stoating/flow-bucket {:local/root "."}}
+   :extra-paths ["test"]
+   :requires ([lib-tests])
+   :task (lib-tests/-main)}}}

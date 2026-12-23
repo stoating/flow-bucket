@@ -1,0 +1,18 @@
+# The checks flow's main work: run every check, then report them (also when
+# one failed: the report is what fails the job).
+
+name: flow-bucket checks
+description: Run the context's checks and report them
+
+runs:
+  using: composite
+  steps:
+    - name: checks/01-run
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: checks/01-run
+    - name: checks/02-report
+      if: ${{ !cancelled() }}
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: checks/02-report

@@ -1,0 +1,9 @@
+;; Defaults for every flow. A flow's own defaults (<flow>.edn here) go over
+;; these, the repository's config over both, and a manual run's overrides
+;; over everything. Maps merge key by key; any other value replaces the default.
+{:runs-on "ubuntu-latest"          ; the main job's runner: a label, or a vector of labels
+ :timeout-minutes 30                ; the main job's limit
+ :tools {:java "25"                 ; installed by the main job; "" for none
+         :clojure-cli "1.12.8.1686"
+         :bb "1.13.229"
+         :clj-kondo "latest"}}

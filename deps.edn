@@ -1,0 +1,36 @@
+;; bucket and fun-bucket from the sibling checkouts until both are released
+;; (the reusable workflow checks them out next to flow-bucket for the same reason)
+{:deps {io.github.stoating/bucket     {:local/root "../bucket"}
+        io.github.stoating/fun-bucket {:local/root "../fun-bucket"}
+        org.clojure/clojure           {:mvn/version "1.12.8"}
+        org.clojure/data.json         {:mvn/version "2.5.1"}}
+
+ :paths ["src" "config"]
+
+ :aliases
+ {:dev
+  {:extra-deps {nrepl/nrepl                 {:mvn/version "1.8.0"}
+                cider/cider-nrepl           {:mvn/version "0.64.1"}
+                org.clojure/tools.namespace {:mvn/version "1.5.1"}}}
+
+  :nrepl
+  {:extra-deps {nrepl/nrepl                 {:mvn/version "1.8.0"}
+                cider/cider-nrepl           {:mvn/version "0.64.1"}
+                org.clojure/tools.namespace {:mvn/version "1.5.1"}}
+   :main-opts ["-m" "nrepl.cmdline"
+               "--middleware" "[cider.nrepl/cider-middleware]"]}
+
+  ;; clojure-mcp, pinned and resolved per-repo (no user-level tool install).
+  ;; :replace-deps mirrors `clojure -T` so its deps never mix with ours; it
+  ;; reaches the project through the running nREPL (.nrepl-port).
+  :mcp
+  {:replace-deps {io.github.bhauman/clojure-mcp {:git/tag "v0.7.0" :git/sha "bbb0a9f"}}
+   :replace-paths []
+   :exec-fn clojure-mcp.main/start
+   :exec-args {:config-profile :cli-assist}}
+
+  :test
+  {:extra-paths ["test"]
+   :extra-deps {io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+   :main-opts ["-m" "cognitect.test-runner"
+               "-d" "test"]}}}

@@ -1,0 +1,18 @@
+;; The release flow's defaults, under the repository's config
+;; (e.g. .github/flow/release.edn), which names at least :version-files.
+;; The version itself comes from the run (release/01-prepare takes it).
+{:version-files []                ; [{:path "build.clj" :before "(def version \"" :after "\")"} ...]
+ :notes "release-notes/{version}.md" ; the GitHub release's text; must exist before releasing
+ :tag "v{version}"
+ :title "v{version}"              ; the GitHub release's title
+ :assets []                       ; files attached to it, after the deploy, e.g. ["target/lib-{version}.jar"]
+ :cljdoc nil                      ; "group/artifact": ask cljdoc to build the API docs; nil: don't
+ :branch "main"                   ; a release is made only from this branch
+ :dir "."                         ; the repository's folder
+ :checks []                       ; run after the bump; empty: those of :checks-from
+ :checks-from ".github/flow/checks.edn"
+ :only []                         ; as in the checks flow: the ids to run; empty for all
+ :message "Release {version}"
+ :committer {:name "github-actions[bot]"
+             :email "41898282+github-actions[bot]@users.noreply.github.com"}
+ :summary {:title "Release"}}     ; the heading of the result in the run's summary

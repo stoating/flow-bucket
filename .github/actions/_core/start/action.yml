@@ -1,0 +1,46 @@
+# The start job of every flow: what the stages need, then the start stage,
+# which makes the context from the flow's defaults, the repository's config
+# and a manual run's overrides. Its outputs hand the context to the main job,
+# which continues with the resume action.
+
+name: flow-bucket start
+description: Set up, and make a flow's context from its defaults, the repository's config and the overrides
+
+inputs:
+  flow:
+    description: The flow, e.g. checks
+    required: true
+  config:
+    description: The flow's config (.edn, in the calling repository)
+    required: true
+  overrides:
+    description: An EDN map over the config, winning over everything; empty for none
+    default: ""
+  bucket-ref:
+    description: The bucket version flow-bucket runs with
+    default: main
+  fun-bucket-ref:
+    description: The fun-bucket version flow-bucket runs with
+    default: main
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.start.outputs.context }}
+  context-edn:
+    description: The context, as one line of EDN
+    value: ${{ steps.start.outputs.context-edn }}
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.flow/flow-bucket/.github/actions/_core/setup
+      with:
+        bucket-ref: ${{ inputs.bucket-ref }}
+        fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+    - id: start
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: start
+        args: ${{ inputs.flow }} ${{ inputs.config }}
+        overrides: ${{ inputs.overrides }}

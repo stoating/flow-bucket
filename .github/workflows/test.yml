@@ -1,0 +1,38 @@
+# Run flow-bucket's checks on every push to main and every pull request, with
+# its own checks flow: the test suite on the JVM, the same suite under
+# babashka (flow-bucket must keep loading there), the tests of the babashka
+# scripts in bb/, and lint. The checks are listed in .github/flow/checks.edn.
+#
+# The workflow comes from this commit (./), and with self: true so do the
+# stages that run the checks: a change to a flow is checked by itself.
+#
+# The flow pins the Clojure CLI and babashka to the versions the devenv shell
+# provides (devenv.lock), so CI runs what developers run: when devenv updates
+# them, set the new versions in .github/flow/checks.edn (:tools).
+
+# Run by hand (Actions > this workflow > Run workflow), overrides change
+# anything in the context for that run; on an event there are none.
+
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      overrides:
+        description: EDN merged over .github/flow/checks.edn, e.g. {:only [:jvm] :runs-on \"ubuntu-24.04\"}
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    with:
+      config: .github/flow/checks.edn
+      overrides: ${{ inputs.overrides || '' }}
+      self: true

@@ -1,0 +1,138 @@
+# A reusable workflow: run a repository's checks (tests, lint, docs, ...) as
+# flow-bucket's checks flow. The repository keeps only a config, e.g.
+# .github/flow/checks.edn:
+#
+#   {:checks [{:id :jvm  :name "Tests on the JVM" :run ["clojure" "-M:test"]}
+#             {:id :lint :name "Lint"             :run ["clj-kondo" "--lint" "src" "test"]}]
+#    :runs-on "ubuntu-24.04"}
+#
+# and calls this workflow, from its own events and by hand:
+#
+#   on:
+#     push:
+#     pull_request:
+#     workflow_dispatch:
+#       inputs:
+#         overrides:
+#           description: EDN over the config, e.g. {:only [:jvm]}
+#   jobs:
+#     checks:
+#       uses: stoating/flow-bucket/.github/workflows/checks.yml@main
+#       with:
+#         config: .github/flow/checks.edn
+#         overrides: ${{ inputs.overrides || '' }}
+#
+# The context is flow-bucket's defaults (config/_core.edn and
+# config/checks.edn), the config over them, and the overrides over everything (on
+# an event there are none). The start job builds it: a job's runner is fixed
+# before its steps run, so the checks job takes its runner (:runs-on), time
+# limit (:timeout-minutes) and tools (:tools) from what start hands on.
+#
+# flow-bucket checks itself with this workflow too (uses:
+# ./.github/workflows/checks.yml, with self: true): then the stages run from
+# the commit under test, not from flow-bucket-ref.
+#
+# The steps are flow-bucket's actions: _core/start (the context), then in the
+# checks job _core/resume (the tools, the context) and checks/01-run, whose
+# stages are checks/01-run (every check, even after one failed; each adds its
+# result) and checks/02-report (a table in the run's summary; fails when a check
+# failed). The final context is uploaded as the flow-context artifact.
+
+name: Checks
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: The flow's config (.edn, in the calling repository)
+        type: string
+        default: .github/flow/checks.edn
+      overrides:
+        description: An EDN map over the config, winning over everything (e.g. a manual run's); empty for none
+        type: string
+        default: ""
+      flow-bucket-ref:
+        description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
+        type: string
+        default: main
+      bucket-ref:
+        description: The bucket version flow-bucket runs with
+        type: string
+        default: main
+      fun-bucket-ref:
+        description: The fun-bucket version flow-bucket runs with
+        type: string
+        default: main
+      self:
+        description: True when the caller is flow-bucket itself; the stages then run from the commit under test
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    outputs:
+      context: ${{ steps.start.outputs.context }}
+      context-edn: ${{ steps.start.outputs.context-edn }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        if: ${{ !inputs.self }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stoating/flow-bucket
+          ref: ${{ inputs.flow-bucket-ref }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - name: Use this commit's flow-bucket
+        if: ${{ inputs.self }}
+        run: |
+          mkdir -p .flow/flow-bucket
+          git archive HEAD | tar -x -C .flow/flow-bucket
+      - id: start
+        uses: ./.flow/flow-bucket/.github/actions/_core/start
+        with:
+          flow: checks
+          config: ${{ inputs.config }}
+          overrides: ${{ inputs.overrides }}
+          bucket-ref: ${{ inputs.bucket-ref }}
+          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+
+  checks:
+    needs: start
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        if: ${{ !inputs.self }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stoating/flow-bucket
+          ref: ${{ inputs.flow-bucket-ref }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - name: Use this commit's flow-bucket
+        if: ${{ inputs.self }}
+        run: |
+          mkdir -p .flow/flow-bucket
+          git archive HEAD | tar -x -C .flow/flow-bucket
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          bucket-ref: ${{ inputs.bucket-ref }}
+          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+      - uses: ./.flow/flow-bucket/.github/actions/checks/01-run
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}

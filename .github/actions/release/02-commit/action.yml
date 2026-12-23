@@ -1,0 +1,35 @@
+# The release flow's publish job, before the deploy: the same checks and bump
+# as the check job (on a fresh checkout of the same commit; no tests run
+# here), then the commit and the tag, here only: nothing is pushed until the
+# deploy worked.
+
+name: flow-bucket release commit
+description: Check the release again, set the version in the files, commit and tag it here
+
+inputs:
+  version:
+    description: The version to release, e.g. 0.2.0
+    required: true
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.commit.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: release/01-prepare
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/01-prepare
+        args: ${{ inputs.version }}
+    - name: release/02-bump
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/02-bump
+    - name: release/05-commit
+      id: commit
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/05-commit

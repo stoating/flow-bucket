@@ -1,0 +1,32 @@
+# The release flow's check job (no secrets, a read-only token): check that the
+# version can be released, set it in the files, and run the library's checks.
+
+name: flow-bucket release check
+description: Check the release, set the version in the files, run and report the checks
+
+inputs:
+  version:
+    description: The version to release, e.g. 0.2.0
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: release/01-prepare
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/01-prepare
+        args: ${{ inputs.version }}
+    - name: release/02-bump
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/02-bump
+    - name: release/03-run-checks
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/03-run-checks
+    - name: release/04-report-checks
+      if: ${{ !cancelled() }}
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: release/04-report-checks

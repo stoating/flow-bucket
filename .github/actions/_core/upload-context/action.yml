@@ -1,0 +1,54 @@
+# Upload the flow's folder (the context file) as an artifact of the run. When
+# the job failed, the run's summary says how to run the stage that failed
+# again, locally, on that context: a failed stage hands on the context it was
+# given, so the file holds what it started from.
+#
+#   - name: Upload the context
+#     if: ${{ !cancelled() }}
+#     uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+#     with:
+#       job-status: ${{ job.status }}
+
+name: flow-bucket upload context
+description: Upload the context as an artifact; on a failure, say how to run the failed stage again locally
+
+inputs:
+  folder:
+    description: The folder the stages write (the context file's)
+    default: target/flow
+  name:
+    description: The artifact's name
+    default: flow-context
+  job-status:
+    description: The job's status so far (job.status); on failure, the summary says how to run the stage again
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.folder }}
+        if-no-files-found: ignore
+
+    - name: Say how to run the failed stage again
+      if: ${{ inputs.job-status == 'failure' }}
+      shell: bash
+      env:
+        RUN_ID: ${{ github.run_id }}
+        REPOSITORY: ${{ github.repository }}
+        SHA: ${{ github.sha }}
+        ARTIFACT: ${{ inputs.name }}
+      run: |
+        {
+          echo "### Running the failed stage again"
+          echo
+          echo "The context is in the \`$ARTIFACT\` artifact; its last \`:flow :stages\` entry names the stage that failed, its arguments and why. In $REPOSITORY, at $SHA, with flow-bucket checked out next to it:"
+          echo
+          echo '```bash'
+          echo "git checkout $SHA"
+          echo "gh run download $RUN_ID -R $REPOSITORY -n $ARTIFACT -D target/flow-debug"
+          echo "bb --config ../flow-bucket/bb.edn flow <stage> [args] --context target/flow-debug/context.edn"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"

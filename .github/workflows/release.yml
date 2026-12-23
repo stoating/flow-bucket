@@ -1,0 +1,209 @@
+# A reusable workflow: release a Clojure library (flow-bucket's release flow).
+# Run by hand with a version, it sets the version in the library's files, runs
+# its checks, commits and tags, deploys to Clojars, pushes, and publishes the
+# GitHub release from a notes file written beforehand. The repository keeps
+# only a config, e.g. .github/flow/release.edn:
+#
+#   {:version-files [{:path "build.clj" :before "(def version \"" :after "\")"}
+#                    {:path "README.md" :before "{:mvn/version \"" :after "\"}"}]}
+#
+# (the notes are at release-notes/<version>.md, the checks those of
+# .github/flow/checks.edn: see config/release.edn) and calls this
+# workflow by hand. The Clojars secrets, CLOJARS_USERNAME and CLOJARS_TOKEN,
+# are secrets of a GitHub environment (`release` by default) that requires a
+# reviewer's approval and allows only the release branch, so the token is
+# handed out only to a run someone approved:
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         version:
+#           description: The version to release, e.g. 0.2.0
+#           required: true
+#   jobs:
+#     release:
+#       permissions:
+#         contents: write
+#       uses: stoating/flow-bucket/.github/workflows/release.yml@<tag or commit>
+#       with:
+#         config: .github/flow/release.edn
+#         version: ${{ inputs.version }}
+#         flow-bucket-ref: <the same tag or commit>
+#
+# (no secrets passed: the publish job reads them from its environment).
+#
+# Three jobs, so that nothing that runs the library's tests (or the code of
+# every dependency they load) shares a job with a secret or a write token.
+# Their steps are flow-bucket's actions (_core/ shared, release/ the flow's):
+#
+# - start: _core/start builds the context (as in every flow).
+# - check, with a read-only token and no secrets: _core/resume, then
+#   release/01-check: release/01-prepare (the branch, no local changes, the tag new
+#   here and on origin, the notes there; no file a link), release/02-bump,
+#   release/03-run-checks and release/04-report-checks.
+# - publish, in the environment, with write access and no dependency cache,
+#   from a fresh checkout of the same commit: _core/resume, release/02-commit
+#   (release/01-prepare and release/02-bump again, then release/05-commit: no
+#   tests),
+#   the deploy (this workflow's step, the only one with the Clojars token),
+#   and release/03-publish: release/06-push (the branch and the tag), the GitHub
+#   release (:assets attached), and, when :cljdoc names the library, a
+#   request for cljdoc to build its docs. The deploy comes before the push,
+#   so a failed deploy leaves nothing pushed: run it again.
+#
+# Every action is pinned to a commit, and the code the stages run comes from
+# the refs given here (flow-bucket-ref, bucket-ref, fun-bucket-ref): pin them
+# to tags or commits too, so that no later push to those repositories reaches
+# the Clojars token.
+
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: The flow's config (.edn, in the calling repository)
+        type: string
+        required: true
+      version:
+        description: The version to release, e.g. 0.2.0
+        type: string
+        required: true
+      overrides:
+        description: An EDN map over the config, winning over everything (e.g. a manual run's); empty for none
+        type: string
+        default: ""
+      deploy:
+        description: The command that builds and deploys the jar (no shell; split at spaces)
+        type: string
+        default: clojure -T:build deploy
+      environment:
+        description: The GitHub environment holding CLOJARS_USERNAME and CLOJARS_TOKEN, with its protection rules
+        type: string
+        default: release
+      flow-bucket-ref:
+        description: The flow-bucket version that runs the stages; keep it the same as the @ref in uses
+        type: string
+        default: main
+      bucket-ref:
+        description: The bucket version flow-bucket runs with
+        type: string
+        default: main
+      fun-bucket-ref:
+        description: The fun-bucket version flow-bucket runs with
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    outputs:
+      context: ${{ steps.start.outputs.context }}
+      context-edn: ${{ steps.start.outputs.context-edn }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stoating/flow-bucket
+          ref: ${{ inputs.flow-bucket-ref }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - id: start
+        uses: ./.flow/flow-bucket/.github/actions/_core/start
+        with:
+          flow: release
+          config: ${{ inputs.config }}
+          overrides: ${{ inputs.overrides }}
+          bucket-ref: ${{ inputs.bucket-ref }}
+          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+
+  check:
+    needs: start
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stoating/flow-bucket
+          ref: ${{ inputs.flow-bucket-ref }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          bucket-ref: ${{ inputs.bucket-ref }}
+          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+      - uses: ./.flow/flow-bucket/.github/actions/release/01-check
+        with:
+          version: ${{ inputs.version }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+          name: flow-context-check
+
+  publish:
+    needs: [start, check]
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+    steps:
+      # The run's token stays in this checkout's git config, for release/06-push.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stoating/flow-bucket
+          ref: ${{ inputs.flow-bucket-ref }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          bucket-ref: ${{ inputs.bucket-ref }}
+          fun-bucket-ref: ${{ inputs.fun-bucket-ref }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/release/02-commit
+        with:
+          version: ${{ inputs.version }}
+
+      # The only step that sees the Clojars token. The command is split into
+      # words and run as they are: no globbing, no evaluation of its text.
+      - name: Deploy to Clojars
+        shell: bash
+        env:
+          CLOJARS_USERNAME: ${{ secrets.CLOJARS_USERNAME }}
+          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_TOKEN }}
+          DEPLOY: ${{ inputs.deploy }}
+        run: |
+          read -ra deploy <<< "$DEPLOY"
+          "${deploy[@]}"
+
+      - uses: ./.flow/flow-bucket/.github/actions/release/03-publish
+        with:
+          token: ${{ github.token }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}

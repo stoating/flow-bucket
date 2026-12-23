@@ -1,0 +1,53 @@
+# Run one stage of a flow (bb flow <stage> <args>) with the flow-bucket this
+# action comes from. The stage reads the context, prints its logs and what it
+# added, and writes the context back for the next stage. Its `context`
+# output is that context as JSON, for the steps after it, and `context-edn`
+# the same as one line of EDN, for a later job (see the resume action):
+#
+#   - id: prepare
+#     uses: ./.flow/flow-bucket/.github/actions/_core/stage
+#     with:
+#       stage: mirror/01-prepare
+#   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+#     with:
+#       repository: ${{ fromJSON(steps.prepare.outputs.context).target }}
+
+name: flow-bucket stage
+description: Run one stage of a flow on the context, print what it did, and hand the context on
+
+inputs:
+  stage:
+    description: The stage, e.g. start, checks/01-run, mirror/02-copy
+    required: true
+  args:
+    description: The stage's arguments, separated by spaces (start takes the flow and the config's path)
+    default: ""
+  context:
+    description: The context file the stages hand on
+    default: target/flow/context.edn
+  overrides:
+    description: An EDN map merged over the context after the stage, winning over everything (e.g. a manual run's)
+    default: ""
+
+outputs:
+  context:
+    description: The context after the stage, as JSON
+    value: ${{ steps.stage.outputs.context }}
+  context-edn:
+    description: The context after the stage, as one line of EDN
+    value: ${{ steps.stage.outputs.context-edn }}
+
+runs:
+  using: composite
+  steps:
+    - id: stage
+      shell: bash
+      env:
+        STAGE: ${{ inputs.stage }}
+        ARGS: ${{ inputs.args }}
+        CONTEXT: ${{ inputs.context }}
+        OVERRIDES: ${{ inputs.overrides }}
+      # The arguments are split into words, without globbing.
+      run: |
+        read -ra args <<< "$ARGS"
+        bb --config "$GITHUB_ACTION_PATH/../../../bb.edn" flow "$STAGE" "${args[@]}" --context "$CONTEXT" --overrides "$OVERRIDES"

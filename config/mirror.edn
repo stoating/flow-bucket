@@ -1,0 +1,12 @@
+;; The mirror flow's defaults, under the repository's config
+;; (e.g. .github/flow/sync-skill.edn), which names at least :target and :copy.
+{:target nil                      ; "owner/name", the repository to mirror to
+ :copy []                         ; [{:from "plugin" :to "." :exclude ["skills/x/evals"]} ...]
+ :dir ".flow/target"              ; where the target is checked out, inside this repository
+ :message ["Sync from {repository}@{short-sha}"
+           "https://github.com/{repository}/commit/{sha}"]
+ :committer {:name "github-actions[bot]"
+             :email "41898282+github-actions[bot]@users.noreply.github.com"}
+ :summary {:title "Mirror"}       ; the heading of the result in the run's summary
+ :tools {:clojure-cli ""            ; only babashka (and the Java it resolves dependencies with)
+         :clj-kondo ""}}
