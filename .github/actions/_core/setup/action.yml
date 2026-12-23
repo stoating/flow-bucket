@@ -19,7 +19,10 @@ inputs:
     description: The clj-kondo version (e.g. latest); empty for none
     default: ""
   cache:
-    description: Restore and save the dependency cache; "false" in a job that holds a secret, so no cached jar runs there
+    description: >-
+      "true": restore the dependency cache and save it at the job's end; "restore": only restore it (the start
+      job, which needs few dependencies: saving its cache first would keep the main job's from being saved);
+      "false" in a job that holds a secret, so no cached jar runs there
     default: "true"
 
 runs:
@@ -36,6 +39,8 @@ runs:
         bb: ${{ inputs.bb }}
         clj-kondo: ${{ inputs.clj-kondo }}
 
+    # A cache is saved once per key, by the first job to finish with it: only
+    # the main job saves (the key's v2 leaves behind caches the start job saved).
     - name: Cache Maven and git dependencies
       if: ${{ inputs.cache == 'true' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -44,5 +49,16 @@ runs:
           ~/.m2/repository
           ~/.gitlibs
           ~/.deps.clj
-        key: deps-${{ hashFiles('**/deps.edn', '**/bb.edn') }}
-        restore-keys: deps-
+        key: deps-v2-${{ hashFiles('**/deps.edn', '**/bb.edn') }}
+        restore-keys: deps-v2-
+
+    - name: Restore the dependency cache
+      if: ${{ inputs.cache == 'restore' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.gitlibs
+          ~/.deps.clj
+        key: deps-v2-${{ hashFiles('**/deps.edn', '**/bb.edn') }}
+        restore-keys: deps-v2-
