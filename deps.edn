@@ -1,7 +1,6 @@
-;; bucket and fun-bucket pinned by commit. fun-bucket is used from git (not on Clojars); bucket
-;; until its next release is on Clojars (then :mvn/version). fun-bucket pins the same bucket.
-{:deps {io.github.stoating/bucket     {:git/url "https://github.com/stoating/bucket.git"
-                                       :git/sha "fc5dc91ed1d8d91cb0ad2001ff2ce4b34a00c134"}
+;; bucket from Clojars, the same version fun-bucket uses; fun-bucket by commit (it is used from git,
+;; never on Clojars)
+{:deps {io.github.stoating/bucket     {:mvn/version "0.2.0"}
         io.github.stoating/fun-bucket {:git/url "https://github.com/stoating/fun-bucket.git"
                                        :git/sha "530a692589ce1ceb6bebc9a1fb39e9717af4c4d0"}
         org.clojure/clojure           {:mvn/version "1.12.8"}

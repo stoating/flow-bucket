@@ -219,9 +219,8 @@ bash, so they don't depend on the platform's shell.
   `bb --config ../flow-bucket/bb.edn flow start checks .github/flow/checks.edn`, then
   `... flow checks/01-run` (or `checks/01-run jvm lint`) and `... flow checks/02-report`.
 - bucket and fun-bucket are pinned in deps.edn: fun-bucket (internal, not
-  on Clojars) by its git tag and commit, bucket by commit until its next
-  release is on Clojars (then `:mvn/version`). fun-bucket pins the same
-  bucket: move both together. A change to either reaches flow-bucket only
+  on Clojars) by its git tag and commit, bucket by its version on Clojars
+  (`:mvn/version`). fun-bucket uses the same bucket: move both together. A change to either reaches flow-bucket only
   when the pin moves (push it, tag fun-bucket, then update deps.edn and run
   `bb pin:sync`).
 - REPL: `clojure -M:nrepl` (or `devenv up`) starts nREPL with CIDER
