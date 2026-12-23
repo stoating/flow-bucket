@@ -73,8 +73,9 @@ output). A later YAML step reads it from the stage action's `context` output:
   each of the config's `:version-files`, `{:path :before :after}`),
   `release/03-run-checks` and `release/04-report-checks` (as the checks flow
   runs them; those of `.github/flow/checks.edn` by default). Then `publish`, in a GitHub environment (`release` by default)
-  that holds `CLOJARS_USERNAME` and `CLOJARS_TOKEN` and requires an
-  approval: from a fresh checkout and no dependency cache, `release/01-prepare`
+  that holds the Clojars user and token (the caller passes them as the
+  `clojars-username` and `clojars-token` secrets: a called workflow gets
+  only the secrets passed to it) and requires an approval: from a fresh checkout and no dependency cache, `release/01-prepare`
   and `release/02-bump` again, `release/05-commit` (commit and tag, here), a plain
   step that deploys (`clojure -T:build deploy` by default, the only step
   with the token), `release/06-push` (the branch and the tag), a plain step that

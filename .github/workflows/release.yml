@@ -9,10 +9,11 @@
 #
 # (the notes are at release-notes/<version>.md, the checks those of
 # .github/flow/checks.edn: see config/release.edn) and calls this
-# workflow by hand. The Clojars secrets, CLOJARS_USERNAME and CLOJARS_TOKEN,
-# are secrets of a GitHub environment (`release` by default) that requires a
-# reviewer's approval and allows only the release branch, so the token is
-# handed out only to a run someone approved:
+# workflow by hand, passing it two secrets: clojars-username and
+# clojars-token, from its own secrets of whatever names. Keep them in a GitHub
+# environment (`release` by default) that requires a reviewer's approval and
+# allows only the release branch, so the token is handed out only to a run
+# someone approved:
 #
 #   on:
 #     workflow_dispatch:
@@ -29,8 +30,14 @@
 #       with:
 #         config: .github/flow/release.edn
 #         version: ${{ inputs.version }}
+#       secrets:
+#         clojars-username: ${{ secrets.CLOJARS_USERNAME }}
+#         clojars-token: ${{ secrets.CLOJARS_TOKEN }}
 #
-# (no secrets passed: the publish job reads them from its environment).
+# The caller names its secrets though they exist only in the environment:
+# GitHub hands a called workflow only the secrets passed to it, and the
+# publish job, in the environment, then gets the environment's values. A
+# secret not passed would be empty, without an error, so both are required.
 #
 # Three jobs, so that nothing that runs the library's tests (or the code of
 # every dependency they load) shares a job with a secret or a write token.
@@ -79,9 +86,16 @@ on:
         type: string
         default: clojure -T:build deploy
       environment:
-        description: The GitHub environment holding CLOJARS_USERNAME and CLOJARS_TOKEN, with its protection rules
+        description: The GitHub environment holding the Clojars secrets, with its protection rules
         type: string
         default: release
+    secrets:
+      clojars-username:
+        description: The Clojars user (its value comes from the environment)
+        required: true
+      clojars-token:
+        description: A Clojars deploy token (its value comes from the environment)
+        required: true
 
 permissions:
   contents: read
@@ -194,8 +208,8 @@ jobs:
       - name: Deploy to Clojars
         shell: bash
         env:
-          CLOJARS_USERNAME: ${{ secrets.CLOJARS_USERNAME }}
-          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_TOKEN }}
+          CLOJARS_USERNAME: ${{ secrets.clojars-username }}
+          CLOJARS_PASSWORD: ${{ secrets.clojars-token }}
           DEPLOY: ${{ inputs.deploy }}
         run: |
           read -ra deploy <<< "$DEPLOY"
