@@ -23,9 +23,9 @@
   ctx)
 
 (defn tag-the-commit
-  [{:keys [dir tag version] :as ctx}]
+  [{:keys [dir tag version committer] :as ctx}]
   (log/step "tag the commit")
-  (-> (git/tag :name tag :message (str "Release " version) :dir dir)
+  (-> (git/tag :name tag :message (str "Release " version) :committer committer :dir dir)
       log/spill)
   (let [commit (-> (git/head :dir dir)
                    log/spill)]
