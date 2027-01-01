@@ -11,6 +11,9 @@
                                   ; committed; provision's last stage prints a new host's
  :sites {}                        ; {"fra1-01" ["https://staging.zacharyrslade.com/"]}: must answer 2xx afterwards
  :dir "."                         ; the nixos flake's folder
+ :rollback false                  ; false: deploy the flake's system. true: switch the node back to its previous
+                                  ; generation (already on it: nothing is built), or a number: to that generation
+                                  ; (it keeps 5). Git isn't changed: revert the commit too
  :magic-rollback true             ; roll back when the new system can't confirm it is still reachable
  :deploy-timeout-minutes 30
  :wait-timeout-minutes 5          ; for SSH, systemd and the sites after the deploy

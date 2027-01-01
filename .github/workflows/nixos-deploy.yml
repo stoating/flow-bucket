@@ -6,6 +6,13 @@
 #    builds the node's system, and shows what deploying it would change
 #    (deploy-rs --dry-activate: the units it would start, stop or restart).
 #    Nothing changes on the node.
+#
+# With rollback: previous (or a generation's number), the same two jobs switch
+# the host back to a system it ran before instead: check finds that generation
+# on the host (it keeps its last 5) and dry-activates it; deploy switches to it.
+# Nothing is built, and there is no magic rollback (no deploy-rs): that system
+# ran before. Git isn't changed: revert the commit too, or the next deploy
+# brings it back.
 # 2. deploy, after you read that and approve it: builds the same system again
 #    (a fresh runner), deploys it, and checks the node runs it, healthy, with
 #    its sites answering. When the new system can't confirm it is still
@@ -26,6 +33,9 @@
 #         node:
 #           description: The host to deploy, e.g. fra1-01
 #           required: true
+#         rollback:
+#           type: choice
+#           options: ["no", previous]
 #   jobs:
 #     deploy:
 #       permissions:
@@ -35,6 +45,7 @@
 #       with:
 #         config: .github/flow/nixos-deploy/ci.edn
 #         node: ${{ inputs.node }}
+#         rollback: ${{ inputs.rollback }}
 #       secrets:
 #         ssh-key: ${{ secrets.PROVISION_SSH_KEY }}
 #
@@ -65,6 +76,12 @@ on:
         description: The host to deploy, e.g. fra1-01 (the flake's deploy node)
         type: string
         required: true
+      rollback:
+        description: >-
+          no (deploy the flake's system), previous (switch the host back to its previous generation), or a
+          generation's number; a rollback builds nothing, and git isn't changed: revert the commit too
+        type: string
+        default: "no"
       environment:
         description: The GitHub environment holding the key, with its protection rules
         type: string
@@ -91,16 +108,23 @@ jobs:
     steps:
       # The node comes from a manual run's text field: checked here before it
       # goes into the overrides (EDN, read as data, never evaluated).
-      - name: Check the node
+      - name: Check the node and the rollback
         id: node
         shell: bash
         env:
           NODE: ${{ inputs.node }}
+          ROLLBACK: ${{ inputs.rollback }}
         run: |
           if ! [[ "$NODE" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
             echo "::error::node must be a host name (lower case, digits and -), e.g. fra1-01"; exit 1
           fi
-          echo "overrides={:node \"$NODE\"}" >> "$GITHUB_OUTPUT"
+          case "$ROLLBACK" in
+            no) rollback=false ;;
+            previous) rollback=true ;;
+            *) if [[ "$ROLLBACK" =~ ^[1-9][0-9]{0,5}$ ]]; then rollback="$ROLLBACK"; else
+                 echo "::error::rollback must be no, previous or a generation's number"; exit 1; fi ;;
+          esac
+          echo "overrides={:node \"$NODE\" :rollback $rollback}" >> "$GITHUB_OUTPUT"
       # GitHub tells a called workflow nothing about itself: fun-bucket's
       # `fb github workflow-commit` reads its repository and commit from this
       # job's OIDC token (hence id-token: write), and the stages run from there.

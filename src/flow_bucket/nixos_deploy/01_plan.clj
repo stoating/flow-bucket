@@ -19,7 +19,7 @@
   (and (string? x) (-> x str/blank? not)))
 
 (defn- config-problems
-  [{:keys [node domain deploy-user identity key-source host-keys sites dir deploy-timeout-minutes
+  [{:keys [node domain deploy-user identity key-source host-keys sites dir rollback deploy-timeout-minutes
            wait-timeout-minutes]}]
   (concat
    (when-not (and (string? node) (re-matches node-pattern node))
@@ -36,6 +36,8 @@
      [":sites must be a map of node to the HTTPS addresses that must answer"])
    (when-not (filled-string? dir)
      [":dir must be the nixos flake's folder"])
+   (when-not (or (boolean? rollback) (pos-int? rollback))
+     [":rollback must be false (deploy), true (the previous generation) or a generation's number"])
    (when-not (every? pos-int? [deploy-timeout-minutes wait-timeout-minutes])
      [":deploy-timeout-minutes and :wait-timeout-minutes must be whole minutes"])))
 
@@ -56,7 +58,11 @@
         (ex-info {})
         throw))
   (log/say {:found (str "a complete config for " node "." domain ", in the flake at "
-                        (.getCanonicalPath (io/file dir)))})
+                        (.getCanonicalPath (io/file dir)))
+            :so (case (:rollback ctx)
+                  false "deploying the flake's system"
+                  true (str "rolling " node " back to its previous generation")
+                  (str "rolling " node " back to generation " (:rollback ctx)))})
   ctx)
 
 (defn- at-home

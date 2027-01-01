@@ -33,14 +33,28 @@
       (swap! calls update k (fnil conj []) options)
       (b/grab (answer options)))))
 
+(def ^:private generations
+  "What nix-env --list-generations answers on the node: 38 to 41, 41 current."
+  ["  38   2026-12-30 11:02:10   "
+   "  39   2026-12-31 09:14:55   "
+   "  40   2027-01-01 17:58:30   "
+   "  41   2027-01-01 18:44:29   (current)"])
+
 (defn- node-answers
-  "A stand-in for ssh/run on the node: its hostname, the system it runs, its state, its failed units."
-  [{:keys [running state failed] :or {running system state "running" failed []}} {:keys [command]}]
-  (cond
-    (some #{"hostname"} command) ["fra1-01"]
-    (some #{"readlink"} command) [running]
-    (some #{"is-system-running"} command) [state]
-    :else failed))
+  "A stand-in for ssh/run on the node: its hostname, the system it runs (or a generation's), its generations, its
+   state, its failed units."
+  [{:keys [running state failed listed] :or {running system state "running" failed [] listed generations}}
+   {:keys [command]}]
+  (let [last-word (last command)]
+    (cond
+      (some #{"hostname"} command) ["fra1-01"]
+      (some #{"--list-generations"} command) listed
+      (and (some #{"readlink"} command) (re-find #"system-(\d+)-link" last-word))
+      [(str "/nix/store/generation-" (second (re-find #"system-(\d+)-link" last-word)))]
+      (some #{"readlink"} command) [running]
+      (some #{"is-system-running"} command) [state]
+      (some #{"--failed"} command) failed
+      :else [])))
 
 (defn- context
   [& {:as config}]
@@ -68,6 +82,9 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no host key for fra1-02"
                               (run-quietly plan/main (context) "fra1-02")))
         (is (empty? (:run @calls))))
+      (testing "edge: :rollback must be false, true or a generation's number"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #":rollback must be"
+                              (run-quietly plan/main (context :rollback "yes") "fra1-01"))))
       (testing "edge: no node, or both or neither of :identity and :key-source"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"the node to deploy"
                               (run-quietly plan/main (context))))
@@ -84,6 +101,49 @@
           (is (= [".#nixosConfigurations.fra1-01.config.system.build.toplevel"]
                  (-> @calls :build first :installables)))
           (is (= system (:system checked))))))))
+
+(deftest check-stage-for-a-rollback
+  (let [calls (atom {})
+        ctx (assoc (context) :node "fra1-01" :host-key host-key)]
+    (with-redefs [nix/flake-check (recording calls :flake-check (constantly ["ok"]))
+                  nix/build (recording calls :build (constantly [system]))
+                  ssh/run (recording calls :run (partial node-answers {}))]
+      (testing "standard: true: the generation before the current one, its system; nothing checked or built"
+        (let [found (run-quietly check/main (assoc ctx :rollback true))]
+          (is (= 40 (:generation found)))
+          (is (= "/nix/store/generation-40" (:system found)))
+          (is (empty? (:flake-check @calls)))
+          (is (empty? (:build @calls)))))
+      (testing "standard: a number: that generation"
+        (is (= 38 (:generation (run-quietly check/main (assoc ctx :rollback 38))))))
+      (testing "edge: a generation the node no longer keeps, or the current one"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no generation 12"
+                              (run-quietly check/main (assoc ctx :rollback 12))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is the current one"
+                              (run-quietly check/main (assoc ctx :rollback 41))))))
+    (testing "edge: nothing before the current generation"
+      (with-redefs [ssh/run (recording (atom {}) :run (partial node-answers {:listed ["  7   2027-01-01 18:44:29   (current)"]}))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"none before the current one"
+                              (run-quietly check/main (assoc ctx :rollback true))))))))
+
+(deftest dry-run-and-deploy-stages-for-a-rollback
+  (let [calls (atom {})
+        ctx (assoc (context) :node "fra1-01" :host-key host-key :rollback true :generation 40
+                   :system "/nix/store/generation-40")]
+    (with-redefs [nix/deploy (recording calls :deploy (constantly ["done"]))
+                  ssh/run (recording calls :run (constantly []))]
+      (testing "standard: the dry run is the generation's own, as root through sudo, pinned; no deploy-rs"
+        (run-quietly dry-run/main ctx)
+        (is (= ["sudo" "/nix/var/nix/profiles/system-40-link/bin/switch-to-configuration" "dry-activate"]
+               (-> @calls :run last :command)))
+        (is (= host-key (-> @calls :run last :host-key))))
+      (testing "standard: the rollback points the profile at the generation, then activates it; no deploy-rs"
+        (reset! calls {})
+        (is (:deployed (run-quietly deploy/main ctx)))
+        (is (= [["sudo" "nix-env" "-p" "/nix/var/nix/profiles/system" "--switch-generation" "40"]
+                ["sudo" "/nix/var/nix/profiles/system/bin/switch-to-configuration" "switch"]]
+               (mapv :command (:run @calls))))
+        (is (empty? (:deploy @calls)))))))
 
 (deftest dry-run-and-deploy-stages
   (let [calls (atom {})
