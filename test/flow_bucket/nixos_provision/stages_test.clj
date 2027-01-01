@@ -148,6 +148,20 @@
     (println "host-key-stage: skipped, as ssh-keygen or ssh-to-age isn't on PATH (the devenv shell has both)")
     (host-key-stage-with-the-tools)))
 
+(deftest host-config-stage-from-the-config
+  (let [dir (h/flake!)
+        ctx (-> (h/context dir) with-a-droplet
+                (assoc :secrets-file nil
+                       :host-fields {:domain "zone" :address "ip" :prefix-length "prefix" :gateway "via"}))
+        hosts (io/file dir "modules/hosts/digital-ocean/hosts.json")]
+    (testing "standard: the entry's JSON keys are the config's :host-fields, in their order"
+      (run-quietly host-config/main ctx)
+      (is (str/includes? (slurp hosts)
+                         (str "  \"fra1-02\": {\n    \"zone\": \"stoating.com\",\n    \"ip\": \"203.0.113.7\",\n"
+                              "    \"prefix\": 20,\n    \"via\": \"203.0.112.1\"\n  }"))))
+    (testing "standard: no :secrets-file: the secrets aren't looked at, only the hosts file is staged"
+      (is (= ["modules/hosts/digital-ocean/hosts.json"] (:staged (run-quietly host-config/main ctx)))))))
+
 (deftest host-config-stage
   (let [dir (h/flake!)
         ctx (-> (h/context dir) with-a-droplet (assoc :secrets-file "secrets/fra1-02.yaml" :age-recipient "age1x"))

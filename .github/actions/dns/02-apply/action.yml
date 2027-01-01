@@ -1,0 +1,28 @@
+# The dns flow's apply job, after its approval: work out the changes again
+# (the records may have moved since), apply them, and read the records back.
+# The step using this action passes the token in its env (DIGITALOCEAN_TOKEN).
+
+name: flow-bucket dns apply
+description: Apply the config's records to the domain, and check them
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.verify.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: dns/01-plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: dns/01-plan
+    - name: dns/02-apply
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: dns/02-apply
+    - name: dns/03-verify
+      id: verify
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: dns/03-verify

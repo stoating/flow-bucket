@@ -1,0 +1,20 @@
+# The dns flow's plan job: read the domain's records and show what the config
+# would change. Nothing changes. The step using this action passes the token
+# in its env (DIGITALOCEAN_TOKEN).
+
+name: flow-bucket dns plan
+description: Show what the config would change in the domain's records
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.plan.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: dns/01-plan
+      id: plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: dns/01-plan

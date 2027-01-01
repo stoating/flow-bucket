@@ -1,0 +1,20 @@
+# The app-deploy flow's build job: run the config's :build (tests and the
+# build, as checks) and check the artifact is there. It holds no secret; the
+# workflow uploads the artifact for the release job.
+
+name: flow-bucket app-deploy build
+description: Test and build the app, and check the artifact
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.build.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: app-deploy/02-build
+      id: build
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: app-deploy/02-build

@@ -1,0 +1,39 @@
+# The app-deploy flow's release job, after its approval, with the build job's
+# artifact back in place: pin the host's key and log in as the release user,
+# send the release to its own folder, make it current (:service, when given,
+# restarts), check it answers (putting the old release back when it doesn't),
+# and remove old releases. The step using this action passes the SSH key in
+# its env (RELEASE_SSH_KEY).
+
+name: flow-bucket app-deploy release
+description: Send the release to the host, make it current, check it, and prune old ones
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.prune.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: app-deploy/01-plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: app-deploy/01-plan
+    - name: app-deploy/03-ship
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: app-deploy/03-ship
+    - name: app-deploy/04-release
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: app-deploy/04-release
+    - name: app-deploy/05-verify
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: app-deploy/05-verify
+    - name: app-deploy/06-prune
+      id: prune
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: app-deploy/06-prune

@@ -1,11 +1,11 @@
 ;; The nixos-provision flow's defaults, under the repository's config
-;; (e.g. .github/flow/nixos-provision/fra1-02.edn in the nixos flake), which names at least :host and :ssh-key.
+;; (e.g. .github/flow/nixos-provision/fra1-02.edn in the nixos flake), which names at least :host, :ssh-key, :domain and :region.
 ;; The DigitalOcean token is never here: fun-bucket reads DIGITALOCEAN_TOKEN (locally,
 ;; DIGITALOCEAN_TOKEN="$(doctl auth token)"), or :credential-source names where it is.
 {:host nil                        ; "fra1-02": the droplet's name, the flake's nixosConfiguration and deploy node
- :domain "stoating.com"           ; <host>.<domain> gets an A record (TTL 300); hosts.json's "domain"
- :region "fra1"                   ; where the droplet goes, when it offers :size and :install-size
- :fallback-regions ["ams3"]       ; tried in order when :region doesn't; [] for none
+ :domain nil                      ; "example.com": <host>.<domain> gets an A record (TTL 300); hosts.json's "domain"
+ :region nil                      ; "fra1": where the droplet goes, when it offers :size and :install-size
+ :fallback-regions []             ; ["ams3"]: tried in order when :region doesn't; [] for none
  :size "s-1vcpu-1gb"              ; what it is created at and ends at: its plan fixes the disk (25 GB), for good
  :install-size "s-1vcpu-2gb"      ; grown to for the install (CPU and RAM only, the disk kept: the installer needs
                                   ; 2 GB of RAM), then back to :size; nil: install at :size
@@ -17,8 +17,15 @@
  :credential-source nil           ; where the DO token is, as "source:key"; nil: DIGITALOCEAN_TOKEN
  :adopt false                     ; go on with a droplet of this name that is there already (a run again)
  :dir "."                         ; the nixos flake's folder
- :hosts-file "modules/hosts/digital-ocean/hosts.json"
- :secrets-file "secrets/{host}.yaml" ; when it exists, .sops.yaml must name the host's recipient
+ :hosts-file "hosts.json"         ; in :dir: the JSON the flake reads each host's network from
+ :host-fields {:domain "domain"    ; the JSON key each fact of the droplet is written under, in this order
+               :address "address"
+               :prefix-length "prefixLength"
+               :gateway "gateway"}
+ :secrets-file nil                ; "secrets/{host}.yaml": when it exists, :sops-config must name the host's
+                                  ; recipient, and it is re-encrypted for it; nil: the host's secrets aren't checked
+ :sops-config ".sops.yaml"        ; in :dir: sops's config
+ :dns-ttl 300                     ; the host's A record's TTL, in seconds
  :host-config :write              ; :write the host into hosts.json and stage it (here); a workflow's prepare
                                   ; part uses :pr (commit it, push provision/<host>, open a pull request), its
                                   ; install part :check (it is there, merged beforehand)

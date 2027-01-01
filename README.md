@@ -104,19 +104,48 @@ output). A later YAML step reads it from the stage action's `context` output:
   input), the same stages switch the host back to a system it ran before:
   stage 2 finds that generation on the host, 3 dry-activates it, 4 switches
   to it; nothing is built.
+- `app-deploy.yml` releases one app onto a host, in two jobs: `build` runs
+  the config's `:build` (tests and the build, as checks) and uploads the
+  `:artifact` (a `:file`, or a `:folder`); `release`, after your approval,
+  logs in as `:release-user` (pinned to `:host-key`), sends the artifact to
+  its own folder, `:releases/<sha>/`, points `:current-link` at it and
+  `:previous-link` at the one it replaced (each a symlink renamed over the
+  old), restarts `:service` when there is one, and waits for `:health` to
+  answer 2xx (and contain `:health-contains`). When it doesn't, the old
+  release is made current again and the job fails. Old releases go last (the
+  newest `:keep-releases` stay, and the two linked always). With `:rollback
+  true` (the workflow's `rollback: previous`), nothing is built: the two
+  links swap. What serves `current` (a service, a web server) is the host's
+  own configuration. One config per app (e.g.
+  `.github/flow/<app>/app-deploy.edn`; defaults in `config/app-deploy.edn`).
+  Here, `bb flow-run app-deploy <config>` runs 01–03 and pauses before the
+  release.
+- `dns.yml` makes a domain's DNS records (DigitalOcean's) what the config
+  says, in two jobs you approve one after the other: `plan` reads the
+  records and shows, for each record in `:records`, whether it is created,
+  updated, deleted (`:absent true`) or left; `apply` works that out again,
+  applies it and reads the records back. Only the records named are touched.
+  Two records of a type and name where the config names one stop the plan.
+  One config per domain (e.g. `.github/flow/dns/<domain>.edn`; defaults in
+  `config/dns.edn`). Here, `bb flow-run dns <config>` runs the plan and
+  pauses before applying.
 - `nixos-provision` (no workflow yet: it runs here) turns a host name into a
   NixOS droplet running the flake's configuration, which `fb nix deploy`
   manages from then on. Run it from the nixos flake with a config such as
   `.github/flow/nixos-provision/fra1-02.edn` (`{:host "fra1-02" :ssh-key
-  "<DO key name>" :identity "~/.ssh/id_ed25519_protected"}`; defaults in
+  "<DO key name>" :identity "~/.ssh/id_ed25519_protected" :domain
+  "example.com" :region "fra1" :fallback-regions ["ams3"]}`; defaults in
   `config/nixos-provision.edn`) and the token in `DIGITALOCEAN_TOKEN`.
   `01-plan` checks the config, the token and the SSH key, that the host is
-  new, and picks the region: `fra1`, or the first of `:fallback-regions`
-  (`["ams3"]`) when fra1 doesn't offer the sizes; `02-droplet` creates it at
-  `:size` (`s-1vcpu-1gb`, whose 25 GB disk it keeps for good) (or adopts it
+  new, and picks the region: `:region`, or the first of `:fallback-regions`
+  when it doesn't offer the sizes; `02-droplet` creates it at
+  `:size` (default `s-1vcpu-1gb`, whose 25 GB disk it keeps for good) (or adopts it
   with `:adopt true`) and reads its address; `03-host-key` makes the host key
   in a private temporary folder and its age recipient; `04-host-config`
-  writes the host into `hosts.json` and stages it (you commit); `05-check`
+  writes the host into `:hosts-file` (JSON, its keys named by
+  `:host-fields`) and, when `:secrets-file` is given, checks
+  `:sops-config` names the host and re-encrypts it; it stages them (you
+  commit); `05-check`
   checks the flake, builds the host's system and shows the change. The run
   pauses there: nothing is erased yet. `bb flow-run nixos-provision --from
   nixos-provision/06-dns` goes on: the A record, the install (the droplet

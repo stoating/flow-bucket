@@ -20,7 +20,7 @@
 
 (defn- config-problems
   [{:keys [node domain deploy-user identity key-source host-keys sites dir rollback deploy-timeout-minutes
-           wait-timeout-minutes]}]
+           wait-timeout-minutes connect-timeout-seconds]}]
   (concat
    (when-not (and (string? node) (re-matches node-pattern node))
      ["the node to deploy, e.g. fra1-01: give it as the stage's argument, or :node (lower case, digits and -)"])
@@ -38,8 +38,8 @@
      [":dir must be the nixos flake's folder"])
    (when-not (or (boolean? rollback) (pos-int? rollback))
      [":rollback must be false (deploy), true (the previous generation) or a generation's number"])
-   (when-not (every? pos-int? [deploy-timeout-minutes wait-timeout-minutes])
-     [":deploy-timeout-minutes and :wait-timeout-minutes must be whole minutes"])))
+   (when-not (every? pos-int? [deploy-timeout-minutes wait-timeout-minutes connect-timeout-seconds])
+     [":deploy-timeout-minutes, :wait-timeout-minutes and :connect-timeout-seconds must be whole numbers"])))
 
 (defn take-the-node
   [ctx node]
@@ -114,7 +114,7 @@
                            {:host (user-at ctx)
                             :host-key (:host-key ctx)
                             :command ["hostname"]
-                            :connect-timeout 20})
+                            :connect-timeout (:connect-timeout-seconds ctx)})
             {:trying (str "ssh " (user-at ctx) " -- hostname, pinned to the host key")
              :found answered
              :so (str "the key and the pin work: " node " can be deployed")})

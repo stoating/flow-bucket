@@ -1,8 +1,8 @@
 ;; The nixos-deploy flow's defaults, under the repository's config
-;; (e.g. .github/flow/nixos-deploy/ci.edn in the nixos flake), which names at least the :host-keys of the nodes
-;; it deploys to. The node itself is the run's (the first stage's argument, or :node).
+;; (e.g. .github/flow/nixos-deploy/ci.edn in the nixos flake), which names at least the :domain and the
+;; :host-keys of the nodes it deploys to. The node itself is the run's (the first stage's argument, or :node).
 {:node nil                        ; "fra1-01": the flake's deploy node (deploy.nodes) and nixosConfiguration
- :domain "stoating.com"           ; the flow's own checks reach the node as <node>.<domain>: keep it the node's
+ :domain nil                      ; "example.com": the flow's own checks reach the node as <node>.<domain>: keep it the node's
                                   ; deploy hostname (deploy-rs connects to that, e.g. hosts.json's "domain")
  :deploy-user "deploy"            ; who the flow logs in as: the node's sshUser
  :identity nil                    ; the private key file here, e.g. "~/.ssh/id_ed25519_protected"
@@ -17,5 +17,6 @@
  :magic-rollback true             ; roll back when the new system can't confirm it is still reachable
  :deploy-timeout-minutes 30
  :wait-timeout-minutes 5          ; for SSH, systemd and the sites after the deploy
+ :connect-timeout-seconds 20      ; for the first SSH login
  :timeout-minutes 60              ; each job's limit
  :tools {:clj-kondo ""}}          ; the workflow installs Nix itself

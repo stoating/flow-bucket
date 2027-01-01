@@ -59,7 +59,7 @@
 (defn- context
   [& {:as config}]
   (-> (context/defaults "nixos-deploy")
-      (merge {:identity "/keys/id_ed25519" :dir (temp-dir "nixos")
+      (merge {:identity "/keys/id_ed25519" :dir (temp-dir "nixos") :domain "stoating.com"
               :host-keys {"fra1-01" host-key}
               :sites {"fra1-01" ["https://staging.zacharyrslade.com/"]}}
              config)

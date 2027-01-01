@@ -1,0 +1,237 @@
+# A reusable workflow: release one app to its host (flow-bucket's app-deploy
+# flow), in two jobs:
+#
+# 1. build: runs the config's :build (tests, then the build) and uploads the
+#    artifact. No secret, no approval.
+# 2. release, after you approve it: sends that same artifact to the host
+#    (:releases/<sha>/), makes it current (:service, when given, restarts),
+#    and checks :health answers. When it doesn't, the
+#    release it replaced is made current again and the job fails. Then old
+#    releases are removed (the newest :keep-releases stay).
+#
+# With rollback: previous, nothing is built: the release job makes the
+# previous release current again (the two swap), and checks it.
+#
+# The calling repository keeps a config per app, e.g.
+# .github/flow/myapp/app-deploy.edn (defaults in config/app-deploy.edn):
+#
+#   {:app "myapp" :kind :file
+#    :build [{:id :build :name "Build the jar" :run ["clojure" "-T:build" "uber"]}]
+#    :artifact "target/myapp.jar"
+#    :node "web-01" :domain "example.com"
+#    :host-key "ssh-ed25519 AAAA..."                   ; public, committed: the pin
+#    :service "myapp.service"
+#    :key-source "env:RELEASE_SSH_KEY"
+#    :health "https://myapp.example.com/healthz"}
+#
+# and calls this workflow by hand, one entry point for all its apps:
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         project:
+#           type: choice
+#           options: [myapp, mysite]
+#         rollback:
+#           type: choice
+#           options: ["no", previous]
+#   concurrency:
+#     group: deploy-${{ inputs.project }}
+#     cancel-in-progress: false
+#   jobs:
+#     deploy:
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: stoating/flow-bucket/.github/workflows/app-deploy.yml@<commit>
+#       with:
+#         config: .github/flow/${{ inputs.project }}/app-deploy.edn
+#         rollback: ${{ inputs.rollback }}
+#       secrets:
+#         ssh-key: ${{ secrets.RELEASE_SSH_KEY }}
+#
+# Keep the key in a GitHub environment (`production` by default) that requires
+# your approval and allows only main: the release job runs in it. The key logs
+# in as the host's :release-user: let it write only the releases and restart
+# only the apps' services.
+#
+# The logs and the uploaded context are public in a public repository: they
+# hold no secrets (the key shows as <redacted>), and the host key is public.
+#
+# Every action is pinned to a commit, and the code the stages run comes from
+# the flow-bucket commit in uses (the start job learns it from its OIDC token,
+# hence id-token: write): pin uses to a commit too, so that no later push to
+# flow-bucket reaches the key. Only the start job asks for the OIDC token.
+
+name: App deploy
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: The app's config (.edn, in the calling repository)
+        type: string
+        required: true
+      rollback:
+        description: no (build and release this commit), or previous (make the previous release current again)
+        type: string
+        default: "no"
+      environment:
+        description: The GitHub environment holding the key, with its protection rules
+        type: string
+        default: production
+    secrets:
+      ssh-key:
+        description: The private SSH key (no passphrase) the host's release user lets in
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      context: ${{ steps.start.outputs.context }}
+      context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
+      rollback: ${{ steps.rollback.outputs.rollback }}
+    steps:
+      # The rollback comes from a manual run's field: checked here before it
+      # goes into the overrides (EDN, read as data, never evaluated).
+      - name: Check the rollback
+        id: rollback
+        shell: bash
+        env:
+          ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          case "$ROLLBACK" in
+            no) rollback=false ;;
+            previous) rollback=true ;;
+            *) echo "::error::rollback must be no or previous"; exit 1 ;;
+          esac
+          echo "rollback=$rollback" >> "$GITHUB_OUTPUT"
+          echo "overrides={:rollback $rollback}" >> "$GITHUB_OUTPUT"
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "c326b80cab47680ab9b74b6726f815016c37b96f" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - id: start
+        uses: ./.flow/flow-bucket/.github/actions/_core/start
+        with:
+          flow: app-deploy
+          config: ${{ inputs.config }}
+          overrides: ${{ steps.rollback.outputs.overrides }}
+
+  build:
+    needs: start
+    if: ${{ needs.start.outputs.rollback == 'false' }}
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+      - uses: ./.flow/flow-bucket/.github/actions/app-deploy/01-build
+      - name: Upload the artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-deploy-artifact
+          path: ${{ fromJSON(needs.start.outputs.context).artifact }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+          name: flow-context-build
+
+  release:
+    needs: [start, build]
+    # after the build, or without one for a rollback
+    if: ${{ !cancelled() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.start.outputs.rollback == 'true')) }}
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      # A :file comes back into its folder; a :folder, as itself.
+      - name: Where the artifact goes
+        if: ${{ needs.start.outputs.rollback == 'false' }}
+        id: artifact
+        shell: bash
+        env:
+          KIND: ${{ fromJSON(needs.start.outputs.context).kind }}
+          ARTIFACT: ${{ fromJSON(needs.start.outputs.context).artifact }}
+        run: |
+          if [ "$KIND" = "file" ]; then echo "path=$(dirname "$ARTIFACT")" >> "$GITHUB_OUTPUT";
+          else echo "path=$ARTIFACT" >> "$GITHUB_OUTPUT"; fi
+      - name: Download the artifact
+        if: ${{ needs.start.outputs.rollback == 'false' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-deploy-artifact
+          path: ${{ steps.artifact.outputs.path }}
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/app-deploy/02-release
+        env:
+          RELEASE_SSH_KEY: ${{ secrets.ssh-key }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+          name: flow-context-release

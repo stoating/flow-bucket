@@ -1,0 +1,35 @@
+;; The app-deploy flow's defaults, under the repository's config (one per app, e.g.
+;; .github/flow/<app>/app-deploy.edn in a repository of several), which names at least the app, its kind, its build,
+;; its artifact, the host, the host's domain and key, and the health check.
+;;
+;; On the host, each release gets its own folder under :releases, `current` points at the live one and `previous` at
+;; the one before (symlinks beside them). What serves it (a service running a file in current/, a web server serving
+;; current/) is the host's own configuration; the release user needs to write :releases and, when :service is
+;; given, to run `sudo systemctl restart <service>`.
+{:app nil                          ; "myapp": {app} in :releases and :service
+ :kind nil                         ; :file (the artifact is one file, e.g. a jar) or :folder (e.g. a site's files)
+ :build []                         ; the commands that test and build it, as checks, run one by one from :dir:
+                                   ; [{:id :build :name "Build the jar" :run ["clojure" "-T:build" "uber"]}]
+ :artifact nil                     ; what the build made, from :dir: the file, or the folder
+ :as nil                           ; a :file's name in its release folder; nil: its own name
+ :node nil                         ; "web-01": the host, reached as <node>.<domain>
+ :domain nil                       ; "example.com": the domain the node is reached in
+ :host-key nil                     ; the node's SSH host key, pinned; public, committed
+ :release-user "release"           ; who the flow logs in as
+ :releases "/var/lib/{app}/releases" ; the releases' folder on the host
+ :service nil                      ; "{app}.service": restarted after the switch; nil: nothing is restarted
+ :current-link "current"           ; the symlink in :releases to the live release
+ :previous-link "previous"         ; the symlink in :releases to the one before it (what a rollback goes back to)
+ :release-length 12                ; a release's folder: the first this many characters of its commit's sha
+ :identity nil                     ; the private key file here, e.g. "~/.ssh/id_ed25519_release"
+ :key-source nil                   ; or where the private key is, as "source:key" (CI: "env:RELEASE_SSH_KEY")
+ :health nil                       ; "https://example.com/healthz": must answer 2xx after the release
+ :health-contains nil              ; and, when given, contain this text (e.g. something a placeholder page,
+                                   ; which may answer 200 too, hasn't)
+ :keep-releases 5                  ; release folders kept on the host (current and previous always are)
+ :rollback false                   ; true: point current back at the previous release (nothing is built or sent)
+ :dir "."                          ; the repository's folder
+ :wait-timeout-minutes 5           ; for the health check after the release
+ :connect-timeout-seconds 20       ; for each SSH connection
+ :ship-timeout-minutes 15
+ :timeout-minutes 30}

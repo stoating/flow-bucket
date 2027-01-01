@@ -48,7 +48,7 @@
 
 (defn derive-its-age-recipient
   [{:keys [files-dir] :as ctx}]
-  (log/step "derive its age recipient, for .sops.yaml")
+  (log/step "derive its age recipient, for sops")
   (let [recipient (log/call sops/recipient {:public-key-file (str (io/file files-dir (str key-in-files ".pub")))}
                             {:trying "ssh-to-age on the public key"
                              :found str

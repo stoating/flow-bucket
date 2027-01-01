@@ -25,8 +25,9 @@
   (and (string? x) (-> x str/blank? not)))
 
 (defn- config-problems
-  [{:keys [host domain region fallback-regions size image tags ssh-key identity key-source dir hosts-file secrets-file
-           host-config admin-user sites install-size install-timeout-minutes wait-timeout-minutes]}]
+  [{:keys [host domain region fallback-regions size image tags ssh-key identity key-source dir hosts-file host-fields
+           secrets-file sops-config dns-ttl host-config admin-user sites install-size install-timeout-minutes
+           wait-timeout-minutes]}]
   (concat
    (when-not (and (string? host) (re-matches host-pattern host))
      ["the context needs :host, the new host's name, e.g. \"fra1-02\" (lower case, digits and -)"])
@@ -42,8 +43,15 @@
      ["the context needs :ssh-key, the name of the DigitalOcean SSH key root logs in with"])
    (when-not (= 1 (count (filter filled-string? [identity key-source])))
      ["give one of :identity (the private key file here) or :key-source (where the key is, as \"source:key\")"])
-   (when-not (every? filled-string? [dir hosts-file secrets-file admin-user])
-     [":dir, :hosts-file, :secrets-file and :admin-user must not be blank"])
+   (when-not (every? filled-string? [dir hosts-file sops-config admin-user])
+     [":dir, :hosts-file, :sops-config and :admin-user must not be blank"])
+   (when-not (and (map? host-fields) (= #{:domain :address :prefix-length :gateway} (set (keys host-fields)))
+                  (every? filled-string? (vals host-fields)))
+     [":host-fields must give the JSON key of each of :domain, :address, :prefix-length and :gateway"])
+   (when-not (or (nil? secrets-file) (filled-string? secrets-file))
+     [":secrets-file must be a path (\"secrets/{host}.yaml\"), or nil"])
+   (when-not (pos-int? dns-ttl)
+     [":dns-ttl must be whole seconds"])
    (when-not (#{:write :pr :check} host-config)
      [":host-config must be :write (here), :pr (a workflow's prepare part: a pull request) or :check (its install part)"])
    (when-not (and (vector? sites) (every? filled-string? sites))
@@ -54,9 +62,9 @@
      [":install-timeout-minutes and :wait-timeout-minutes must be whole minutes"])))
 
 (defn- config-found
-  [{:keys [host domain dir host-config]}]
+  [{:keys [host domain dir host-config hosts-file]}]
   (str "a complete config for " host "." domain ", in the flake at " (.getCanonicalPath (io/file dir))
-       " (hosts.json is " (if (= :write host-config) "written here" "only checked") ")"))
+       " (" hosts-file " is " (if (= :write host-config) "written here" "only checked") ")"))
 
 (defn check-the-config
   [ctx]
@@ -80,8 +88,10 @@
   [{:keys [host identity secrets-file] :as ctx}]
   (log/step "fill in the paths")
   (let [filled {:identity (at-home identity)
-                :secrets-file (str/replace secrets-file "{host}" host)}]
-    (log/say {:found [(str "the host's secrets, if it has any, would be in " (:secrets-file filled))
+                :secrets-file (some-> secrets-file (str/replace "{host}" host))}]
+    (log/say {:found [(if (:secrets-file filled)
+                        (str "the host's secrets, if it has any, would be in " (:secrets-file filled))
+                        "no :secrets-file: the host's secrets aren't checked")
                       (when identity (str "the SSH key to log in with is " (:identity filled)))]})
     (merge ctx filled)))
 

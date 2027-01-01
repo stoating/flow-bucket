@@ -5,7 +5,7 @@
    - :pr (a workflow's prepare part): writes it, commits it, pushes it to a branch and opens a pull request, which
      you merge before the install part;
    - :check (a workflow's install part): only checks the entry merged beforehand is the droplet's.
-   When the host has a secrets file, .sops.yaml must name its recipient (added by hand: fb doesn't rewrite YAML),
+   When the host has a secrets file (:secrets-file), :sops-config must name its recipient (added by hand: fb doesn't rewrite YAML),
    and the file is re-encrypted; a workflow doesn't provision such a host yet."
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
@@ -15,16 +15,20 @@
             [fun-bucket.github.core :as github]
             [fun-bucket.sops.core :as sops]))
 
-(def ^:private entry-keys
-  "An entry's keys, in the order the file keeps them."
-  ["domain" "address" "prefixLength" "gateway"])
+(def ^:private facts
+  "What an entry holds, in the order the file keeps them; :host-fields names each one's JSON key."
+  [:domain :address :prefix-length :gateway])
+
+(defn- entry-keys
+  [{:keys [host-fields]}]
+  (mapv host-fields facts))
 
 (defn- entry
-  [{:keys [domain droplet]}]
-  {"domain" domain
-   "address" (:address droplet)
-   "prefixLength" (:prefix-length droplet)
-   "gateway" (:gateway droplet)})
+  [{:keys [domain droplet host-fields]}]
+  {(:domain host-fields) domain
+   (:address host-fields) (:address droplet)
+   (:prefix-length host-fields) (:prefix-length droplet)
+   (:gateway host-fields) (:gateway droplet)})
 
 (defn- hosts-path
   [{:keys [dir hosts-file]}]
@@ -39,7 +43,7 @@
   (str "    " (json/write-str k) ": " (json/write-str (get host-entry k))))
 
 (defn- host-lines
-  [hosts host]
+  [entry-keys hosts host]
   (let [host-entry (get hosts host)
         others (remove (set entry-keys) (sort (keys host-entry)))]
     (str "  " (json/write-str host) ": {\n"
@@ -51,21 +55,22 @@
 
 (defn- as-text
   "The hosts as the file keeps them: sorted by name, two spaces in, each entry's keys in the same order."
-  [hosts]
+  [entry-keys hosts]
   (str "{\n"
        (->> (sort (keys hosts))
-            (map (partial host-lines hosts))
+            (map (partial host-lines entry-keys hosts))
             (str/join ",\n"))
        "\n}\n"))
 
 (defn- entry-text
-  [{:strs [address prefixLength gateway domain]}]
-  (str address "/" prefixLength " via " gateway ", domain " domain))
+  [{:keys [host-fields]} host-entry]
+  (let [field #(get host-entry (% host-fields))]
+    (str (field :address) "/" (field :prefix-length) " via " (field :gateway) ", domain " (field :domain))))
 
 (defn- host-found
-  [host hosts]
+  [ctx host hosts]
   (if-let [there (get hosts host)]
-    (str host ": " (entry-text there))
+    (str host ": " (entry-text ctx there))
     (str "no " host " (" (count hosts) " other hosts: " (log/listed (sort (keys hosts))) ")")))
 
 (defn write-or-check-the-host
@@ -75,7 +80,7 @@
         wanted (entry ctx)
         there (get hosts host)]
     (log/say {:trying (str "look for " host " in " hosts-file)
-              :found (host-found host hosts)})
+              :found (host-found ctx host hosts)})
     (cond
       (= wanted there)
       (log/say {:so "nothing to change: it is the droplet's"})
@@ -86,22 +91,27 @@
                       {}))
 
       :else
-      (do (spit (hosts-path ctx) (as-text (assoc hosts host wanted)))
-          (log/say {:so (str (if there "updated" "added") " " host ": " (entry-text wanted)
+      (do (spit (hosts-path ctx) (as-text (entry-keys ctx) (assoc hosts host wanted)))
+          (log/say {:so (str (if there "updated" "added") " " host ": " (entry-text ctx wanted)
                              " (Nix reads it from the JSON: no Nix is written)")})))
     (assoc ctx :entry-changed (not= wanted there))))
 
 (defn check-the-secrets
-  [{:keys [dir secrets-file age-recipient host host-config] :as ctx}]
+  [{:keys [dir secrets-file sops-config age-recipient host host-config] :as ctx}]
   (log/step "check the host's secrets, when it has any")
-  (let [secrets (io/file dir secrets-file)
-        sops-config (io/file dir ".sops.yaml")
+  (let [secrets (some->> secrets-file (io/file dir))
+        sops-name sops-config
+        sops-config (io/file dir sops-config)
         looking (str "look for " secrets-file)]
     (cond
+      (nil? secrets)
+      (do (log/say {:so "no :secrets-file in the config: the host's secrets aren't checked"})
+          (assoc ctx :secrets nil))
+
       (not (.isFile secrets))
       (do (log/say {:trying looking
                     :found (str "no " secrets-file)
-                    :so "the host has no secrets: .sops.yaml needs nothing"})
+                    :so (str "the host has no secrets: " sops-name " needs nothing")})
           (assoc ctx :secrets nil))
 
       (= :pr host-config)
@@ -113,8 +123,8 @@
 
       (not (and (.isFile sops-config) (str/includes? (slurp sops-config) age-recipient)))
       (do (log/say {:trying looking
-                    :found (str secrets-file ", but .sops.yaml doesn't name the host's recipient")})
-          (throw (ex-info (str ".sops.yaml must name the host's recipient before " secrets-file " is re-encrypted. "
+                    :found (str secrets-file ", but " sops-name " doesn't name the host's recipient")})
+          (throw (ex-info (str sops-name " must name the host's recipient before " secrets-file " is re-encrypted. "
                                "Add it by hand, then run this stage again:\n"
                                "  keys:   - &" host " " age-recipient "\n"
                                "  and *" host " under the creation rule for " secrets-file)
@@ -122,25 +132,25 @@
 
       (= :check host-config)
       (do (log/say {:trying looking
-                    :found (str secrets-file ", and .sops.yaml names the host")
+                    :found (str secrets-file ", and " sops-name " names the host")
                     :so "a workflow re-encrypts nothing"})
           (assoc ctx :secrets nil))
 
       :else
       (do (log/say {:trying looking
-                    :found (str secrets-file ", and .sops.yaml names the host")})
+                    :found (str secrets-file ", and " sops-name " names the host")})
           (log/call sops/updatekeys {:dir dir :files [secrets-file]}
                     {:trying (str "re-encrypt " secrets-file " for it")
                      :found "re-encrypted"})
           (assoc ctx :secrets secrets-file)))))
 
 (defn stage-the-changes
-  [{:keys [dir hosts-file secrets host-config] :as ctx}]
+  [{:keys [dir hosts-file secrets sops-config host-config] :as ctx}]
   (log/step "stage the changes in git, for you to commit")
   (if (= :check host-config)
     (do (log/say {:so "nothing to stage: the install part changes no files"})
         ctx)
-    (let [paths (cond-> [hosts-file] secrets (conj secrets ".sops.yaml"))]
+    (let [paths (cond-> [hosts-file] secrets (conj secrets sops-config))]
       (log/call git/add {:paths paths :dir dir}
                 {:trying (str "git add " (log/listed paths))
                  :so (if (= :pr host-config)

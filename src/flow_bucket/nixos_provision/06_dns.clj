@@ -16,12 +16,12 @@
   (str "record " id ": " record-name " -> " data))
 
 (defn set-the-record
-  [{:keys [host domain droplet] :as ctx}]
+  [{:keys [host domain droplet dns-ttl] :as ctx}]
   (log/step (str "point " host "." domain " at the droplet"))
   (let [record (log/call ocean/record-set (assoc (access ctx)
                                                  :domain domain :type "A" :name host
-                                                 :data (:address droplet) :ttl 300)
-                         {:trying (str "make the A record " host "." domain " hold " (:address droplet) " (TTL 300): "
+                                                 :data (:address droplet) :ttl dns-ttl)
+                         {:trying (str "make the A record " host "." domain " hold " (:address droplet) " (TTL " dns-ttl "): "
                                        "created, updated, or left as it is")
                           :found record-found
                           :so (str "deploy-rs reaches the host by this name later (fb nix deploy " host ")")})]

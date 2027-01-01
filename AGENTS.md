@@ -27,7 +27,10 @@ prints what the stage set in it. A stage that throws failed: the context it
 was given is handed on. The config itself is never written. Nothing a flow
 decides is hard-coded: a default goes in `config/` (`_core.edn` for every
 flow, or the flow's own `<flow>.edn`), where a repository's config and a
-manual run's overrides can change it. A flow's workflow has two jobs,
+manual run's overrides can change it. A default is generic, never one
+user's infrastructure: no domain, region, host, app or address of ours
+(those are nil, the flow's first stage asks for them, and the repository's
+config names them; examples in comments may use them). A flow's workflow has two jobs,
 because a job's runner is fixed before its steps run: `start` builds the
 context, the main job takes `:runs-on`, `:timeout-minutes` and `:tools` from
 it (`resume` writes it back to a file). A secret (a deploy key) goes only to
@@ -47,7 +50,7 @@ actions, its folder of code (and tests), its defaults. What flows share is in
 `_core/` (the `_` keeps it first), organized by what it does.
 
 ```
-.github/workflows/      checks.yml, mirror.yml, nixos-deploy.yml, nixos-provision.yml, release.yml: the flows (reusable; GitHub wants them directly in
+.github/workflows/      app-deploy.yml, checks.yml, dns.yml, mirror.yml, nixos-deploy.yml, nixos-provision.yml, release.yml: the flows (reusable; GitHub wants them directly in
                         workflows/), each a start job, then its main jobs; test.yml (CI: this repository's own checks
                         flow, self: true)
 .github/actions/
@@ -55,6 +58,8 @@ actions, its folder of code (and tests), its defaults. What flows share is in
                         tools, the context file), stage (one stage), setup, upload-context
   checks/               one folder per job's part, numbered in run order: 01-run (the stages checks/01-run, 02-report)
   mirror/               01-prepare (mirror/01-prepare), 02-publish (mirror/02-copy, 03-commit, 04-push)
+  app-deploy/           01-build (02-build), 02-release (01-plan, 03-ship, 04-release, 05-verify, 06-prune)
+  dns/                  01-plan (dns/01-plan), 02-apply (01-plan, 02-apply, 03-verify)
   nixos-deploy/         01-check (01-plan, 02-check, 03-dry-run), 02-deploy (01-plan, 02-check, 04-deploy, 05-verify)
   nixos-provision/      01-prepare (01-plan, 02-droplet, 04-host-config with :pr: the pull request), 02-install
                         (every stage, after it was merged)
@@ -73,13 +78,17 @@ src/flow_bucket/
   checks/               the checks flow, a file per stage: 01_run, 02_report
   mirror/               the mirror flow: 01_prepare, 02_copy, 03_commit, 04_push
   release/              the release flow: 01_prepare, 02_bump, 03_run_checks, 04_report_checks, 05_commit, 06_push
+  app_deploy/           the app-deploy flow (one app's release onto a host, a folder per release): 01_plan, 02_build, 03_ship,
+                        04_release (pauses), 05_verify (puts the old release back when the new one fails), 06_prune
+  dns/                  the dns flow (a domain's records, as the config says, through DigitalOcean): 01_plan,
+                        02_apply (pauses), 03_verify
   nixos_deploy/         the nixos-deploy flow (a host's NixOS configuration, deploy-rs): 01_plan, 02_check,
                         03_dry_run, 04_deploy (pauses), 05_verify
   nixos_provision/      the nixos-provision flow (a NixOS droplet from scratch; here, or nixos-provision.yml in two parts):
                         01_plan, 02_droplet, 03_host_key, 04_host_config, 05_check, 06_dns (pauses), 07_install,
                         08_verify, 09_shrink, 10_finish
 config/                 the defaults, on the classpath: _core.edn (every flow), checks.edn, mirror.edn, release.edn,
-                        nixos-deploy.edn, nixos-provision.edn;
+                        app-deploy.edn, dns.edn, nixos-deploy.edn, nixos-provision.edn;
                         the repository's config goes over them, a manual run's overrides over both
 test/flow_bucket/       mirrors src, one test file per namespace (real git commands and repositories, temporary
                         folders); helpers/ (temp, repos), and a flow's own helpers.clj (mirror/fixture too)

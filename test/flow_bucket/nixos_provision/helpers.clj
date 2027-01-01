@@ -231,6 +231,8 @@
   "The context start builds for fra1-02 in the flake at `dir`."
   [dir & {:as config}]
   (-> (context/defaults "nixos-provision")
-      (merge {:host "fra1-02" :ssh-key "framework-protected" :identity (identity-file!) :dir dir}
+      (merge {:host "fra1-02" :ssh-key "framework-protected" :identity (identity-file!) :dir dir
+              :domain "stoating.com" :region "fra1" :fallback-regions ["ams3"]
+              :hosts-file "modules/hosts/digital-ocean/hosts.json" :secrets-file "secrets/{host}.yaml"}
              config)
       (assoc :flow {:name "nixos-provision" :stages []})))

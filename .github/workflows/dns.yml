@@ -1,0 +1,174 @@
+# A reusable workflow: make a domain's DNS records what the config says
+# (flow-bucket's dns flow), through DigitalOcean's API, in two jobs you approve
+# one after the other:
+#
+# 1. plan: reads the domain's records and shows, for each record in the
+#    config, what it needs: created, updated, deleted, or nothing. Nothing
+#    changes.
+# 2. apply, after you read that and approve it: works the changes out again,
+#    applies them, and reads the records back.
+#
+# Only the records the config names are touched. The calling repository keeps
+# a config per domain, e.g. .github/flow/dns/example.com.edn (defaults in
+# config/dns.edn):
+#
+#   {:domain "example.com"
+#    :records [{:type "A" :name "www" :data "203.0.113.7"}
+#              {:type "TXT" :name "@" :data "v=spf1 include:old.example ~all" :absent true}]}
+#
+# and calls this workflow by hand:
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         domain:
+#           type: choice
+#           options: [example.com]
+#   jobs:
+#     dns:
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: stoating/flow-bucket/.github/workflows/dns.yml@<commit>
+#       with:
+#         config: .github/flow/dns/${{ inputs.domain }}.edn
+#       secrets:
+#         digitalocean-token: ${{ secrets.DO_TOKEN }}
+#
+# Keep the token in a GitHub environment (`production` by default) that
+# requires your approval and allows only main: both jobs run in it. Give it
+# only what it needs (domain records: read and write).
+#
+# Every action is pinned to a commit, and the code the stages run comes from
+# the flow-bucket commit in uses (the start job learns it from its OIDC token,
+# hence id-token: write): pin uses to a commit too, so that no later push to
+# flow-bucket reaches the token. Only the start job asks for the OIDC token.
+
+name: DNS
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: The domain's config (.edn, in the calling repository)
+        type: string
+        required: true
+      environment:
+        description: The GitHub environment holding the token, with its protection rules
+        type: string
+        default: production
+    secrets:
+      digitalocean-token:
+        description: A DigitalOcean API token allowed to read and write the domain's records
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      context: ${{ steps.start.outputs.context }}
+      context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
+    steps:
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "c326b80cab47680ab9b74b6726f815016c37b96f" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - id: start
+        uses: ./.flow/flow-bucket/.github/actions/_core/start
+        with:
+          flow: dns
+          config: ${{ inputs.config }}
+
+  plan:
+    needs: start
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/dns/01-plan
+        env:
+          DIGITALOCEAN_TOKEN: ${{ secrets.digitalocean-token }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+          name: flow-context-plan
+
+  apply:
+    needs: [start, plan]
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/dns/02-apply
+        env:
+          DIGITALOCEAN_TOKEN: ${{ secrets.digitalocean-token }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+          name: flow-context-apply

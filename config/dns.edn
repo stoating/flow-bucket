@@ -1,0 +1,15 @@
+;; The dns flow's defaults, under the repository's config (e.g. .github/flow/dns/<domain>.edn), which names the
+;; domain and the records it should hold. Only the records named are touched: others on the domain are left as they
+;; are. Records live in DigitalOcean's DNS (the domain's nameservers must be DigitalOcean's for them to matter).
+;; The token is never here: fun-bucket reads DIGITALOCEAN_TOKEN, or :credential-source names where it is.
+{:domain nil                      ; "example.com"
+ :records []                      ; what the domain should hold, each by its type and name:
+                                  ; {:type "A" :name "www" :data "203.0.113.7"}   ; this value (:ttl optional)
+                                  ; {:type "TXT" :name "@" :data "v=spf1 ..." :absent true}   ; not this one
+                                  ; {:type "CNAME" :name "old" :absent true}      ; none of this type and name
+                                  ; :name "@" is the domain itself
+ :ttl 300                         ; a record's TTL, in seconds, unless it gives its own
+ :credential-source nil           ; where the DO token is, as "source:key"; nil: DIGITALOCEAN_TOKEN
+ :timeout-minutes 10              ; each job's limit
+ :tools {:clojure-cli ""          ; only babashka (and the Java it resolves dependencies with)
+         :clj-kondo ""}}
