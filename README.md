@@ -93,6 +93,28 @@ output). A later YAML step reads it from the stage action's `context` output:
   caller grants `contents: write` and `id-token: write`, and pins flow-bucket
   (the `@ref` in `uses`) to a tag or commit; flow-bucket's deps.edn pins the
   bucket and fun-bucket it runs with.
+- `nixos-provision` (no workflow yet: it runs here) turns a host name into a
+  NixOS droplet running the flake's configuration, which `fb nix deploy`
+  manages from then on. Run it from the nixos flake with a config such as
+  `.github/flow/nixos-provision/fra1-02.edn` (`{:host "fra1-02" :ssh-key
+  "<DO key name>" :identity "~/.ssh/id_ed25519_protected"}`; defaults in
+  `config/nixos-provision.edn`) and the token in `DIGITALOCEAN_TOKEN`.
+  `01-plan` checks the config, the token and the SSH key, that the host is
+  new, and picks the region: `fra1`, or the first of `:fallback-regions`
+  (`["ams3"]`) when fra1 doesn't offer the sizes; `02-droplet` creates it at
+  `:size` (`s-1vcpu-1gb`, whose 25 GB disk it keeps for good) (or adopts it
+  with `:adopt true`) and reads its address; `03-host-key` makes the host key
+  in a private temporary folder and its age recipient; `04-host-config`
+  writes the host into `hosts.json` and stages it (you commit); `05-check`
+  checks the flake, builds the host's system and shows the change. The run
+  pauses there: nothing is erased yet. `bb flow-run nixos-provision --from
+  nixos-provision/06-dns` goes on: the A record, the install (the droplet
+  grown to `:install-size`, `s-1vcpu-2gb`, CPU and RAM only, as the installer
+  needs 2 GB of RAM; then nixos-anywhere), a check pinned to the new host
+  key, the resize back to `:size`, and deleting the private folder. A failed run deletes
+  nothing: the droplet stays (it says what it costs), and a run `--from` the
+  failed stage goes on (`--from nixos-provision/07-install disko install
+  reboot` for an install that failed after kexec).
 
 Each flow's jobs are a short list of flow-bucket's actions. The shared ones
 are in `.github/actions/_core/`: `start` (the start job: set up, make the
@@ -136,19 +158,30 @@ mirrors), with flow-bucket next to it: start, then each stage in the order
 its files are numbered, each on the context the one before wrote, printing
 as it goes, as the workflow does. It stops before a stage that publishes
 (`mirror/04-push`, `release/06-push`): the workflow runs those, after the
-deploy that holds the token.
+deploy that holds the token. It pauses before a stage marked to pause
+(`nixos-provision/06-dns`, which begins erasing), and `--from <stage>` goes
+on from there, on the context the run left.
 
 ```bash
 bb --config ../flow-bucket/bb.edn flow-run checks .github/flow/checks.edn             # [jvm lint]: the first stage's args
 bb --config ../flow-bucket/bb.edn flow-run release .github/flow/release.edn 0.2.0     # bumps, checks, commits and tags here
 bb --config ../flow-bucket/bb.edn flow-run release .github/flow/release.edn 0.2.0 --until release/04-report-checks
+bb --config ../flow-bucket/bb.edn flow-run nixos-provision .github/flow/nixos-provision/fra1-02.edn   # 01-05, then pauses
+bb --config ../flow-bucket/bb.edn flow-run nixos-provision --from nixos-provision/06-dns              # 06-10
 ```
 
 or from a REPL: `(flow/run "checks" ".github/flow/checks.edn")` with
-`flow` being `flow-bucket.-core.flow` (options `:args`, `:until`,
+`flow` being `flow-bucket.-core.flow` (options `:args`, `:until`, `:from`,
 `:overrides`). The mirror flow needs the target
 cloned in its `:dir` (`.flow/target`) first: the workflow does that with
 the deploy key.
+
+How much it prints is the config's `:logging`: `:standard` (the default: what
+each step tries, found and does), `:traced` (also a `-->` / `<--` line
+for each step and fun-bucket function it calls, nested) or `:full` (debug:
+those with each call's args and returns, cut short). Set
+it in the flow's config, or for one run with `--overrides '{:logging
+:full}'`.
 
 A run prints each stage as it goes: `=== <stage>`, then `-- <step>` for
 each step, with the log lines of what it called (the git commands, the

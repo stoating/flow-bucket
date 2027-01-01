@@ -1,7 +1,10 @@
 ;; Defaults for every flow. A flow's own defaults (<flow>.edn here) go over
 ;; these, the repository's config over both, and a manual run's overrides
 ;; over everything. Maps merge key by key; any other value replaces the default.
-{:runs-on "ubuntu-latest"          ; the main job's runner: a label, or a vector of labels
+{:logging :standard                ; :standard (what each step tries, found and does), :traced (as well, a
+                                   ; --> and <-- line for each step and fun-bucket function it calls) or :full
+                                   ; (debug: those with each call's args and returns, cut short)
+ :runs-on "ubuntu-latest"          ; the main job's runner: a label, or a vector of labels
  :timeout-minutes 30                ; the main job's limit
  :tools {:java "25"                 ; installed by the main job; "" for none
          :clojure-cli "1.12.8.1686"

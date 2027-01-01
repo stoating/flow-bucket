@@ -9,9 +9,10 @@
   [{:keys [dir commit] :as ctx}]
   (log/step "push the commit, with the key the target was checked out with")
   (if commit
-    (-> (git/push :dir dir)
-        log/spill)
-    (log/note {:not-pushed "no commit: the target was up to date"}))
+    (log/call git/push {:dir dir}
+              {:trying (str "push " commit)
+               :found "pushed"})
+    (log/say {:so "nothing to push: the target was up to date"}))
   ctx)
 
 (defn say-what-was-pushed
@@ -20,8 +21,9 @@
   (let [what (if commit
                (str "Pushed " commit " to " target ": " (count changed) " files changed.")
                (str target " was already up to date."))]
-    (-> (github/add-summary :text (str "## " (:title summary) "\n\n" what))
-        log/spill))
+    (log/call github/add-summary {:text (str "## " (:title summary) "\n\n" what)}
+              {:found what
+               :so "saying so in the run's summary"}))
   ctx)
 
 (defn ^:flow/publishes main

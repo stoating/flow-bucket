@@ -48,7 +48,7 @@
         (let [committed (run-quietly commit/main ctx)
               pushed (quietly (fn [] (push/main committed)))]
           (is (= {:changed [] :commit nil} (select-keys committed [:changed :commit])))
-          (is (str/includes? (:out pushed) "no commit: the target was up to date")))))))
+          (is (str/includes? (:out pushed) "nothing to push: the target was up to date")))))))
 
 (deftest copy-stops
   (testing "edge: :dir not the target's own checkout: nothing is emptied"

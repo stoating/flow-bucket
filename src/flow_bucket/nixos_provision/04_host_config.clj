@@ -1,0 +1,142 @@
+(ns flow-bucket.nixos-provision.04-host-config
+  "Stage 4 of the nixos-provision flow: the host in the flake's hosts file. Here (:host-config :write) it writes
+   the host's entry and stages it in git, for you to commit and push; a workflow (:check) only checks the entry
+   committed beforehand is the droplet's. Nix reads the JSON: no Nix is written. When the host has a secrets file,
+   .sops.yaml must name its recipient (added by hand: fb doesn't rewrite YAML), and the file is re-encrypted."
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [flow-bucket.log :as log]
+            [fun-bucket.git.core :as git]
+            [fun-bucket.sops.core :as sops]))
+
+(def ^:private entry-keys
+  "An entry's keys, in the order the file keeps them."
+  ["domain" "address" "prefixLength" "gateway"])
+
+(defn- entry
+  [{:keys [domain droplet]}]
+  {"domain" domain
+   "address" (:address droplet)
+   "prefixLength" (:prefix-length droplet)
+   "gateway" (:gateway droplet)})
+
+(defn- hosts-path
+  [{:keys [dir hosts-file]}]
+  (io/file dir hosts-file))
+
+(defn- read-hosts
+  [ctx]
+  (json/read-str (slurp (hosts-path ctx))))
+
+(defn- field-line
+  [host-entry k]
+  (str "    " (json/write-str k) ": " (json/write-str (get host-entry k))))
+
+(defn- host-lines
+  [hosts host]
+  (let [host-entry (get hosts host)
+        others (remove (set entry-keys) (sort (keys host-entry)))]
+    (str "  " (json/write-str host) ": {\n"
+         (->> (concat entry-keys others)
+              (filter (partial contains? host-entry))
+              (map (partial field-line host-entry))
+              (str/join ",\n"))
+         "\n  }")))
+
+(defn- as-text
+  "The hosts as the file keeps them: sorted by name, two spaces in, each entry's keys in the same order."
+  [hosts]
+  (str "{\n"
+       (->> (sort (keys hosts))
+            (map (partial host-lines hosts))
+            (str/join ",\n"))
+       "\n}\n"))
+
+(defn- entry-text
+  [{:strs [address prefixLength gateway domain]}]
+  (str address "/" prefixLength " via " gateway ", domain " domain))
+
+(defn- host-found
+  [host hosts]
+  (if-let [there (get hosts host)]
+    (str host ": " (entry-text there))
+    (str "no " host " (" (count hosts) " other hosts: " (log/listed (sort (keys hosts))) ")")))
+
+(defn write-or-check-the-host
+  [{:keys [host host-config hosts-file] :as ctx}]
+  (log/step (str "the host in " hosts-file))
+  (let [hosts (read-hosts ctx)
+        wanted (entry ctx)
+        there (get hosts host)]
+    (log/say {:trying (str "look for " host " in " hosts-file)
+              :found (host-found host hosts)})
+    (cond
+      (= wanted there)
+      (log/say {:so "nothing to change: it is the droplet's"})
+
+      (= :check host-config)
+      (throw (ex-info (str hosts-file " must hold the droplet's entry, committed beforehand:\n"
+                           (json/write-str {host wanted}))
+                      {}))
+
+      :else
+      (do (spit (hosts-path ctx) (as-text (assoc hosts host wanted)))
+          (log/say {:so (str (if there "updated" "added") " " host ": " (entry-text wanted)
+                             " (Nix reads it from the JSON: no Nix is written)")})))
+    ctx))
+
+(defn check-the-secrets
+  [{:keys [dir secrets-file age-recipient host host-config] :as ctx}]
+  (log/step "check the host's secrets, when it has any")
+  (let [secrets (io/file dir secrets-file)
+        sops-config (io/file dir ".sops.yaml")
+        looking (str "look for " secrets-file)]
+    (cond
+      (not (.isFile secrets))
+      (do (log/say {:trying looking
+                    :found (str "no " secrets-file)
+                    :so "the host has no secrets: .sops.yaml needs nothing"})
+          (assoc ctx :secrets nil))
+
+      (not (and (.isFile sops-config) (str/includes? (slurp sops-config) age-recipient)))
+      (do (log/say {:trying looking
+                    :found (str secrets-file ", but .sops.yaml doesn't name the host's recipient")})
+          (throw (ex-info (str ".sops.yaml must name the host's recipient before " secrets-file " is re-encrypted. "
+                               "Add it by hand, then run this stage again:\n"
+                               "  keys:   - &" host " " age-recipient "\n"
+                               "  and *" host " under the creation rule for " secrets-file)
+                          {})))
+
+      (= :check host-config)
+      (do (log/say {:trying looking
+                    :found (str secrets-file ", and .sops.yaml names the host")
+                    :so "a workflow re-encrypts nothing"})
+          (assoc ctx :secrets nil))
+
+      :else
+      (do (log/say {:trying looking
+                    :found (str secrets-file ", and .sops.yaml names the host")})
+          (log/call sops/updatekeys {:dir dir :files [secrets-file]}
+                    {:trying (str "re-encrypt " secrets-file " for it")
+                     :found "re-encrypted"})
+          (assoc ctx :secrets secrets-file)))))
+
+(defn stage-the-changes
+  [{:keys [dir hosts-file secrets host-config] :as ctx}]
+  (log/step "stage the changes in git, for you to commit")
+  (if (= :check host-config)
+    (do (log/say {:so "nothing to stage: a workflow changes no files"})
+        ctx)
+    (let [paths (cond-> [hosts-file] secrets (conj secrets ".sops.yaml"))]
+      (log/call git/add {:paths paths :dir dir}
+                {:trying (str "git add " (log/listed paths))
+                 :so (str "staged " (log/listed paths) "; the flow never commits: you do, after the install")})
+      (assoc ctx :staged paths))))
+
+(defn main
+  [ctx]
+  (-> ctx
+      write-or-check-the-host
+      check-the-secrets
+      stage-the-changes))

@@ -20,8 +20,7 @@
 
 (defn read-file
   [path]
-  (let [ctx (-> (files/read-edn :path path)
-                log/spill)]
+  (let [ctx (log/call files/read-edn {:path path} {})]
     (when-not (map? ctx)
       (-> (str path " holds no map: a context is a map")
           (ex-info {})

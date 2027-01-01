@@ -17,8 +17,10 @@
 (defn check-the-version
   [{:keys [version] :as ctx}]
   (log/step "check the version")
-  (-> (version/check :version version)
-      log/spill)
+  (log/call version/check {:version version}
+            {:trying (str "is " (pr-str version) " a version (1.2.3, 1.2.3-rc1)?")
+             :found (str version " is a version")
+             :so (str "releasing " version)})
   ctx)
 
 (defn- version-file-problem
@@ -64,6 +66,9 @@
     (-> (str/join "\n" problems)
         (ex-info {})
         throw))
+  (log/say {:found (str "a complete config: " (count (:version-files ctx)) " version files, from the branch "
+                        (:branch ctx)
+                        (if (:library ctx) (str ", deployed to Clojars as " (:library ctx)) ", always deployed"))})
   ctx)
 
 (defn- with-version
@@ -77,8 +82,28 @@
                 :title (with-version version title)
                 :notes (with-version version notes)
                 :assets (mapv (partial with-version version) assets)}]
-    (log/note filled)
+    (log/say {:found (str "tag " (:tag filled) ", title " (:title filled) ", notes in " (:notes filled) ", assets: "
+                          (log/listed (:assets filled)))
+              :so "checking the repository for these next"})
     (merge ctx filled)))
+
+(defn- on-branch
+  [branch]
+  (str "on " branch))
+
+(defn- changes-found
+  [changes]
+  (if (seq changes)
+    (str (count changes) " changed files: " (log/listed (map str/trim changes)))
+    "no local changes"))
+
+(defn- tag-found
+  [tag where taken]
+  (str "the tag " tag (if taken " exists " " is free ") where))
+
+(defn- published-found
+  [version published]
+  (str version (if published " is on Clojars already" " is not on Clojars yet")))
 
 (defn look-at-the-repository
   [{:keys [dir branch tag notes version-files library version] :as ctx}]
@@ -88,20 +113,26 @@
                    (map :path)
                    distinct
                    (into [notes]))]
-    (-> (files/check-paths :root dir :paths paths :exist true)
-        log/spill))
-  (let [found {:branch (-> (git/branch :dir dir)
-                           log/spill)
-               :changes (-> (git/status :untracked-files "no" :dir dir)
-                            log/spill)
-               :tag-here (-> (git/tag-exists :name tag :dir dir)
-                             log/spill)
-               :tag-on-origin (-> (git/tag-exists :name tag :remote "origin" :dir dir)
-                                  log/spill)
+    (log/call files/check-paths {:root dir :paths paths :exist true}
+              {:trying (str "the notes and version files are there, and not links: " (log/listed paths))
+               :found "they are"}))
+  (let [found {:branch (log/call git/branch {:dir dir}
+                                 {:trying "which branch this is"
+                                  :found on-branch})
+               :changes (log/call git/status {:untracked-files "no" :dir dir}
+                                  {:trying "any changes to tracked files"
+                                   :found changes-found})
+               :tag-here (log/call git/tag-exists {:name tag :dir dir}
+                                   {:trying (str "whether " tag " exists here")
+                                    :found (partial tag-found tag "here")})
+               :tag-on-origin (log/call git/tag-exists {:name tag :remote "origin" :dir dir}
+                                        {:trying (str "whether " tag " exists on origin")
+                                         :found (partial tag-found tag "on origin")})
                ;; on Clojars already: the deploy is skipped (Clojars never takes a version twice)
                :published (when library
-                            (-> (version/published :library library :version version)
-                                log/spill))}
+                            (log/call version/published {:library library :version version}
+                                      {:trying (str "whether " library " " version " is on Clojars")
+                                       :found (partial published-found version)}))}
         problems (cond-> []
                    (not= branch (:branch found))
                    (conj (str "a release is made from " branch ", this is " (:branch found)))
@@ -119,20 +150,30 @@
 
                    (-> (io/file dir notes) slurp str/blank?)
                    (conj (str "the release notes at " notes " are empty: write them first")))]
-    (log/note found)
     (when (seq problems)
       (-> (str/join "\n" problems)
           (ex-info {})
           throw))
+    (log/say {:so (str "the repository can be released from"
+                       (when (:published found) "; the deploy is skipped (Clojars never takes a version twice)"))})
     (assoc ctx :found found)))
+
+(defn- id-text
+  [{:keys [id]}]
+  (name id))
+
+(defn- checks-found
+  [chosen]
+  (str (count chosen) " checks: " (log/listed (map id-text chosen))))
 
 (defn take-the-checks
   [{:keys [checks checks-from dir] :as ctx}]
   (log/step "take the checks to run")
-  (let [chosen (-> (if (seq checks)
-                     (checks/check :checks checks)
-                     (checks/check :file (str (io/file dir checks-from))))
-                   log/spill)]
+  (let [chosen (log/call checks/check (if (seq checks)
+                                        {:checks checks}
+                                        {:file (str (io/file dir checks-from))})
+                         {:trying (if (seq checks) "the config's :checks" (str "the checks in " checks-from))
+                          :found checks-found})]
     (assoc ctx :checks chosen)))
 
 (defn main

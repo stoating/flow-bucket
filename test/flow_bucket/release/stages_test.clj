@@ -61,7 +61,7 @@
      (let [{:keys [dir]} (repo!)
            asked (atom [])]
        (with-redefs [version/published (fn [& args]
-                                         (swap! asked conj (apply hash-map args))
+                                         (swap! asked conj (if (map? (first args)) (first args) (apply hash-map args)))
                                          (b/grab true))]
          (testing "with :library: whether the version is on Clojars already, in :found"
            (is (true? (-> (run-quietly prepare/main (assoc (context dir) :library "x/lib") "0.2.0")

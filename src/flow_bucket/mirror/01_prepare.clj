@@ -38,21 +38,27 @@
      ["the context needs :committer {:name :email}"])))
 
 (defn check-the-config
-  [ctx]
+  [{:keys [copy target dir] :as ctx}]
   (log/step "check the mirror config")
   (when-let [problems (seq (config-problems ctx))]
     (-> (str/join "\n" problems)
         (ex-info {})
         throw))
+  (log/say {:found (str "a complete config: mirror " (log/listed (map :from copy)) " to " target)
+            :so (str "the target is checked out in " dir " next (by the workflow, with its deploy key)")})
   ctx)
+
+(defn- source-found
+  [source]
+  (str (:repository source) " at " (:sha source)))
 
 (defn note-the-source
   [ctx]
   (log/step "note the commit being mirrored")
-  (let [source (-> (github/run-info) log/spill)]
-    (-> source
-        (select-keys [:repository :sha])
-        log/note)
+  (let [source (log/call github/run-info {}
+                         {:trying "read the run's repository and commit"
+                          :found source-found
+                          :so "the commit message names it, for the target's history"})]
     (assoc ctx :source source)))
 
 (defn main

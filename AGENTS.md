@@ -11,8 +11,9 @@ fun-bucket the tooling library (typed, with a command line), and a flow
 strings fun-bucket's functions together with small glue, so it reads like a
 workflow and can be run and debugged on a developer's machine. It is the
 end user's code, not plumbing: plain functions threaded with `->`, nothing
-clever, no buckets built here (fun-bucket returns them; a flow prints them
-and takes their values). flow-bucket is not typed. A function another flow
+clever, no buckets handled by hand (fun-bucket returns them; a flow makes its
+calls through `log/call`, which logs what the step is doing into them,
+prints them and gives their values). flow-bucket is not typed. A function another flow
 would likely need goes into fun-bucket as a tool, not here.
 
 A flow is a reusable workflow (`.github/workflows/<flow>.yml`, `on:
@@ -57,17 +58,23 @@ actions, its folder of code (and tests), its defaults. What flows share is in
   release/              01-check (release/01-prepare, 02-bump, 03-run-checks, 04-report-checks), 02-commit (01-prepare,
                         02-bump, 05-commit), 03-publish (06-push, the GitHub release, cljdoc)
 src/flow_bucket/
-  log.clj               what a flow prints: step (its name), spill (a call's logs and errors; gives its value,
-                        throws when it failed), note (data)
+  log.clj               what a flow prints: step (its name), call (a fun-bucket call with the step's sentences
+                        in its bucket, printed; gives its value, throws when it failed), say (sentences
+                        about no call), listed, note (data)
   _core/                the runner, not used by the flows:
     context.clj         the context: read-file, write-file, defaults (config/), deep-merge, read-overrides, changes
     stage.clj           bb flow: start (defaults, config, overrides become the context), run (one stage), -main;
                         the context as the step's outputs on GitHub (fun-bucket's github/set-output)
     flow.clj            a whole flow here: its stages from the numbered files, plan, run; bb flow-run
+    tracing.clj         :logging :traced and :full: which functions a stage traces, and how it prints them
   checks/               the checks flow, a file per stage: 01_run, 02_report
   mirror/               the mirror flow: 01_prepare, 02_copy, 03_commit, 04_push
   release/              the release flow: 01_prepare, 02_bump, 03_run_checks, 04_report_checks, 05_commit, 06_push
-config/                 the defaults, on the classpath: _core.edn (every flow), checks.edn, mirror.edn, release.edn;
+  nixos_provision/      the nixos-provision flow (a NixOS droplet from scratch, run here first; no workflow yet):
+                        01_plan, 02_droplet, 03_host_key, 04_host_config, 05_check, 06_dns (pauses), 07_install,
+                        08_verify, 09_shrink, 10_finish
+config/                 the defaults, on the classpath: _core.edn (every flow), checks.edn, mirror.edn, release.edn,
+                        nixos-provision.edn;
                         the repository's config goes over them, a manual run's overrides over both
 test/flow_bucket/       mirrors src, one test file per namespace (real git commands and repositories, temporary
                         folders); helpers/ (temp, repos), and a flow's own helpers.clj (mirror/fixture too)
@@ -91,10 +98,12 @@ in the file, each a plain function of the context returning the new one;
 (defn look-at-the-repository
   [{:keys [dir branch tag] :as ctx}]
   (log/step "look at the repository")
-  (let [current (-> (git/branch :dir dir)
-                    log/spill)
-        tagged? (-> (git/tag-exists :name tag :dir dir)
-                    log/spill)]
+  (let [current (log/call git/branch {:dir dir}
+                          {:trying "which branch this is"
+                           :found on-branch})
+        tagged? (log/call git/tag-exists {:name tag :dir dir}
+                          {:trying (str "whether " tag " exists here")
+                           :found (partial tag-found tag "here")})]
     (when (not= branch current)
       (throw (ex-info (str "a release is made from " branch ", this is " current) {})))
     (when tagged?
@@ -112,30 +121,69 @@ in the file, each a plain function of the context returning the new one;
       take-the-checks))
 ```
 
-A step starts with `(log/step "what it does")`, calls fun-bucket, and
-spills each bucket it gets back with `log/spill`, which gives its value:
-it prints what the call logged (the git command it ran, the version it set)
-and its errors, not the value (the stage's `{:set ...}` shows what it kept),
-and stops the stage there when the call failed. It is bucket's
-`spouts/spill` with `:stdout [:logs :errors] :throw-fn (spouts/throw-when
-:error)`. When a step finds a reason to stop,
+A run's output is read by the person running it, so every step tells
+them, in plain sentences, what it tries, what came back and what it does
+about it. A fun-bucket call is made with `log/call`, which takes the
+function, its options (one map; `{}` for none) and the step's sentences,
+logs them in the call's own bucket around what the call logged, prints it
+all (bucket's format), and gives the value, or throws when the call failed:
+
+```clojure
+(let [droplets (log/call ocean/droplets (assoc (access ctx) :name host)
+                         {:trying (str "look for a droplet named " host)
+                          :found (partial droplets-found host)       ; from the value
+                          :so (partial droplet-decision ctx)})]
+  ...)
+```
+
+Each sentence is a string, a named function of the call's value giving one
+(given what else it needs with `partial`; nil for none), or a vector of
+those for several lines (a nil in it adds nothing, so `(when ...)` makes
+one conditional). `:found` and `:so` are left out when the call failed,
+unless its bucket still holds a value worth describing (`checks/run`
+fails holding every check's result, and keeps them; `checks/report` fails
+holding `false`, and doesn't). `:keep-going true` gives a failed call's
+value instead of throwing (`checks/run`'s results, which the report stage
+judges). A call with nothing to say takes `{}`. Sentences about no call
+(what a config check found, a decision made after a check that may throw)
+go through `log/say`, with the same keys: `(log/say {:so "nothing to
+push: the target was up to date"})`. `log/listed` makes a list read as one
+(`"fra1 and ams3"`, `"a or b"`, `"none"`). Say what a value means, not
+only the value (`"droplet 636183783 is active, at s-1vcpu-1gb"`), and when
+a step decides something (adopt, skip, fall back), say so and why. A step
+with nothing to do says that too. `log/note` (data) is left for data worth
+showing as it is.
+
+How much a run prints is the context's `:logging` (config/_core.edn, so
+every flow has it; a repository's config, or `--overrides '{:logging
+:full}'` for one run, changes it): `:standard` (the default) prints the
+sentences and each call's own entries; `:traced` also runs each stage
+traced (`_core/tracing.clj`: bucket's `with-tracing` and `fill`, streamed
+as it goes), so every step function and every public fun-bucket function
+it reaches shows as `-->` / `<--`, nested, with the sentences under their
+step; `:full` is debug mode: the same, with each call's `args:` and
+`returning:`, cut short, as `fb --trace` shows them (the token and other
+marked secrets stay `<redacted>`). In a traced stage `log/call` and
+`log/say` print the sentences (the trace puts them under the step) and the
+call's entries come from the trace. start is never traced.
+
+A step starts with `(log/step "what it does")` and makes its calls with
+`log/call`, which prints what each call logged (the git command it ran, the
+version it set) and its errors, not the value (the stage's `{:set ...}`
+shows what it kept), and stops the stage there when the call failed. When a step finds a reason to stop,
 it throws `(ex-info "why" {})`, plainly: the stage stops there and the
-runner prints why. `log/note` prints data (what a step found, why it did
-nothing). `checks/run` is spilled with bucket's `spouts/spill` and no
-`:throw-fn`: its results are the value when a check failed, and the report stage fails then. Keep a
+runner prints why. `checks/run` is called with `:keep-going`: its results are the value when a check failed, and the report stage fails then. Keep a
 step's logic with it, in its stage's file, private helpers included (a
 config check), even when another stage has something like it: a stage
 reads on its own, and repetition between flows is fine (the release's
 checks stages repeat the checks flow's). `_core/` is the runner: the flows
-use only `flow-bucket.log`, bucket's `spill` (for `checks/run`) and fun-bucket. A stage taking
+use only `flow-bucket.log` and fun-bucket. A stage taking
 any number of arguments (`[ctx & ids]`) sets them itself, and removes the
-key when there are none, so an earlier run's are not taken. Write a call
-and what is done with its result as a pipeline, read top to bottom; when
-the value goes on into the context, name it:
+key when there are none, so an earlier run's are not taken. When a call's
+value goes on into the context, name it:
 
 ```clojure
-(let [commit (-> (git/head :dir dir)
-                 log/spill)]
+(let [commit (log/call git/head {:dir dir} {:found (partial committed tag)})]
   (assoc ctx :commit commit))
 ```
 
@@ -170,7 +218,19 @@ same order. Two markers on a stage's `main` keep it doing what the workflow
 does (`(def ^:flow/always main ...)`): `{:flow/always true}` runs it after a stage failed (the action's
 `if: ${{ !cancelled() }}`), `{:flow/publishes true}` (pushes) stops a local
 run before it, as what comes before it on GitHub (the deploy, the target's
-checkout with its key) holds secrets that never reach a stage.
+checkout with its key) holds secrets that never reach a stage. A third,
+`{:flow/pause true}`, stops a local run before a stage that erases or
+changes something outside, so what came before can be read first (the
+nixos-provision flow pauses before 06-dns); `bb flow-run <flow> --from
+<stage> [its args]` goes on from the context the run left, without start
+(the stage's args are the first stage's; `--overrides` goes only to start).
+A run `--from` still stops before a stage that publishes.
+
+A flow whose stages reach outside on purpose (the nixos-provision flow
+creates a droplet) takes its secrets the same way: never in the context,
+only by name. fun-bucket reads the DigitalOcean token from
+`DIGITALOCEAN_TOKEN` (or the `:credential-source` the config names), and an
+SSH key from the `:identity` file or the `:key-source`.
 
 Debugging a failed run: a failed stage hands on the context it was given,
 so the context file holds what it started from, and its last `:flow
@@ -197,9 +257,9 @@ Plain readable code that an end user could have written: functions
 threaded with `->`, named helpers instead of `(fn ...)` or `#(...)`, no
 macros, nothing clever. Unlike bucket
 and fun-bucket, a failure here is an exception (`(throw (ex-info "why"
-{}))`): a stage is a script, and it stops at the first problem. The only
-buckets are the ones fun-bucket returns, printed and unwrapped with
-`log/spill` (bucket's `spouts/spill`). The code must load and run in babashka as well as on the
+{}))`): a stage is a script, and it stops at the first problem. Flows don't
+handle buckets: `log/call` and `log/say` build, print and unwrap them
+(bucket's `spouts/spill`). The code must load and run in babashka as well as on the
 JVM.
 
 ## Working on it

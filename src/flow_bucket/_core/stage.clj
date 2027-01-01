@@ -4,6 +4,7 @@
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [flow-bucket.-core.context :as context]
+            [flow-bucket.-core.tracing :as tracing]
             [flow-bucket.log :as log]
             [fun-bucket.-base.input.core :as input]
             [fun-bucket.github.core :as github]))
@@ -18,13 +19,18 @@
   "The first stage: flow `flow-name`'s defaults (config/<flow>.edn), with the config at `config-path` over them,
    become the context."
   [_ flow-name config-path]
-  (-> (context/defaults flow-name)
-      (context/deep-merge (context/read-file config-path))
-      (assoc :flow {:name flow-name
-                    :config config-path
-                    :run (-> (github/run-info)
-                             log/spill)
-                    :stages []})))
+  (let [defaults (context/defaults flow-name)
+        config (context/read-file config-path)]
+    (log/say {:trying (str "the " flow-name " flow's defaults (flow-bucket's config/" flow-name ".edn), with "
+                           config-path " over them")
+              :found (str config-path " sets " (log/listed (keys config)) "; every other key keeps its default")
+              :so "the whole context is written to the context file after each stage"})
+    (-> defaults
+        (context/deep-merge config)
+        (assoc :flow {:name flow-name
+                      :config config-path
+                      :run (log/call github/run-info {} {})
+                      :stages []}))))
 
 (defn stage-symbol
   "The function `stage-name` names: release/01-prepare is the main of flow-bucket.release.01-prepare (the file
@@ -61,12 +67,28 @@
         (no-stage! stage-name "; a stage is start or flow/stage, e.g. checks/01-run"))
       @found)))
 
+(defn- logging-mode
+  "The context's :logging: :standard (the default), :traced or :full."
+  [ctx]
+  (let [mode (get ctx :logging :standard)]
+    (when-not (contains? tracing/modes mode)
+      (throw (ex-info (str ":logging must be :standard, :traced or :full (debug), not " (pr-str mode)) {})))
+    mode))
+
+(defn- called
+  "The stage called: start and :standard plainly; :traced and :full through the stage's var, traced."
+  [f stage-var ctx args]
+  (let [mode (if stage-var (logging-mode ctx) :standard)]
+    (if (= :standard mode)
+      (apply f ctx args)
+      (tracing/traced-call mode stage-var ctx args))))
+
 (defn- ran
   "What the stage made of the context: {:context the new one} or, when it threw, {:context the one it was given
    :problem why}. An exception that isn't a step stopping (ex-info) is a mistake in the code: its trace is printed."
-  [f ctx args]
+  [f stage-var ctx args]
   (try
-    {:context (apply f ctx args)}
+    {:context (called f stage-var ctx args)}
     (catch clojure.lang.ExceptionInfo e
       {:context ctx :problem (ex-message e)})
     (catch Exception e
@@ -86,9 +108,9 @@
    `context-edn` (one line), for a later job to continue from."
   [ctx]
   (when (input/environment "GITHUB_OUTPUT")
-    (-> (github/set-output :outputs {:context (json/write-str ctx :escape-slash false)
-                                     :context-edn (binding [*print-namespace-maps* false] (pr-str ctx))})
-        log/spill)))
+    (log/call github/set-output {:outputs {:context (json/write-str ctx :escape-slash false)
+                                           :context-edn (binding [*print-namespace-maps* false] (pr-str ctx))}}
+              {})))
 
 (defn- print-the-start
   [stage-name args]
@@ -104,14 +126,25 @@
   (try
     {:before (if (= "start" stage-name) {} (context/read-file path))
      :f (stage-fn stage-name)
+     :var (when-not (= "start" stage-name) (stage-var stage-name))
      :overrides (context/read-overrides overrides)}
     (catch clojure.lang.ExceptionInfo e
       {:problem (ex-message e)})))
 
+(def ^:private spill-prefix
+  "What bucket puts before a failed call's errors when log/spill stops a step: spill: the bucket failed: ..."
+  #"^spill: the bucket failed: ")
+
+(defn- why
+  "A stage's problem as the summary's \"   why: ...\" line, without bucket's spill prefix."
+  [problem]
+  (->> (str/replace (str problem) spill-prefix "")
+       (str "   why: ")))
+
 (defn- could-not-start
   "The stage never ran: nothing is written."
   [stage-name problem]
-  (->> problem
+  (->> (why problem)
        (str "=== " stage-name ": FAILED\n")
        println)
   {:ok false :problem problem})
@@ -119,7 +152,7 @@
 (defn- run-the-stage
   "Adds what the stage made of the context (:context, :problem), whether it passed and how long it took."
   [{:keys [f before args started] :as stage-run}]
-  (let [{:keys [problem] :as outcome} (ran f before args)]
+  (let [{:keys [problem] :as outcome} (ran f (:var stage-run) before args)]
     (-> stage-run
         (merge outcome)
         (assoc :ok (nil? problem)
@@ -148,11 +181,12 @@
   stage-run)
 
 (defn- print-what-changed
-  [{:keys [before context overrides] :as stage-run}]
+  "What the stage set in the context, as data. Not for start: it made the whole context, and said where from."
+  [{:keys [stage-name before context overrides] :as stage-run}]
   (let [changed (context/changes (dissoc before :flow) (dissoc context :flow))]
     (when (seq overrides)
-      (log/note {:overrides overrides}))
-    (when (seq changed)
+      (log/say {:found (str "--overrides, put over what the stage made: " (pr-str overrides))}))
+    (when (and (seq changed) (not= "start" stage-name))
       (log/note {:set changed})))
   stage-run)
 
@@ -160,7 +194,7 @@
   [{:keys [stage-name ok seconds problem] :as stage-run}]
   (->> (if ok
          (str ": done in " seconds "s")
-         (str ": FAILED in " seconds "s\n" problem))
+         (str ": FAILED in " seconds "s\n" (why problem)))
        (str "=== " stage-name)
        println)
   stage-run)
@@ -191,13 +225,14 @@
            outcome)))))
 
 (defn arguments
-  "The command line's options (--context, --overrides, --until) and the rest, its arguments."
+  "The command line's options (--context, --overrides, --until, --from) and the rest, its arguments."
   [args]
   (loop [left args, options {:path default-path :args []}]
     (cond
       (empty? left)                    options
       (= "--context" (first left))     (recur (drop 2 left) (assoc options :path (second left)))
       (= "--until" (first left))       (recur (drop 2 left) (assoc options :until (second left)))
+      (= "--from" (first left))        (recur (drop 2 left) (assoc options :from (second left)))
       (= "--overrides" (first left))   (recur (drop 2 left) (assoc options :overrides (second left)))
       :else                            (recur (rest left) (update options :args conj (first left))))))
 

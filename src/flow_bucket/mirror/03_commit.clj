@@ -9,13 +9,25 @@
    capturing its key."
   #"\{(repository|sha|short-sha)\}")
 
+(defn- changed-found
+  [changed]
+  (str (count changed) " changed files" (when (seq changed) (str ": " (log/listed changed)))))
+
+(defn- changed-decision
+  [changed]
+  (if (seq changed)
+    "committing them next"
+    "nothing changed: there will be no commit"))
+
 (defn stage-everything
   [{:keys [dir] :as ctx}]
   (log/step "stage every change in the target")
-  (-> (git/add :all true :dir dir)
-      log/spill)
-  (let [changed (-> (git/diff :staged true :name-status true :dir dir)
-                    log/spill)]
+  (log/call git/add {:all true :dir dir}
+            {:trying (str "git add --all in " dir)})
+  (let [changed (log/call git/diff {:staged true :name-status true :dir dir}
+                          {:trying "look at what changed"
+                           :found changed-found
+                           :so changed-decision})]
     (assoc ctx :changed changed)))
 
 (defn- source-value
@@ -27,18 +39,24 @@
   [source text]
   (str/replace text source-placeholder (partial source-value source)))
 
+(defn- committed
+  [first-paragraph commit]
+  (str "committed " commit ": " first-paragraph))
+
 (defn commit-the-changes
   [{:keys [dir changed message committer source] :as ctx}]
   (log/step "commit the changes")
   (if (empty? changed)
-    (do (log/note {:not-committed "the copy changed nothing in the target"})
+    (do (log/say {:so "nothing to commit: the copy changed nothing in the target"})
         (assoc ctx :commit nil))
     (let [paragraphs (->> (if (string? message) [message] message)
                           (mapv (partial with-source source)))]
-      (-> (git/commit :message paragraphs :committer committer :dir dir)
-          log/spill)
-      (let [commit (-> (git/head :dir dir)
-                       log/spill)]
+      (log/call git/commit {:message paragraphs :committer committer :dir dir}
+                {:trying (str "git commit, as " (:name committer))})
+      (let [commit (log/call git/head {:dir dir}
+                             {:trying "read the commit"
+                              :found (partial committed (first paragraphs))
+                              :so "the push stage sends it (only the workflow runs that)"})]
         (assoc ctx :commit commit)))))
 
 (defn main

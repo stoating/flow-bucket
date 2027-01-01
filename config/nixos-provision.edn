@@ -1,0 +1,29 @@
+;; The nixos-provision flow's defaults, under the repository's config
+;; (e.g. .github/flow/nixos-provision/fra1-02.edn in the nixos flake), which names at least :host and :ssh-key.
+;; The DigitalOcean token is never here: fun-bucket reads DIGITALOCEAN_TOKEN (locally,
+;; DIGITALOCEAN_TOKEN="$(doctl auth token)"), or :credential-source names where it is.
+{:host nil                        ; "fra1-02": the droplet's name, the flake's nixosConfiguration and deploy node
+ :domain "stoating.com"           ; <host>.<domain> gets an A record (TTL 300); hosts.json's "domain"
+ :region "fra1"                   ; where the droplet goes, when it offers :size and :install-size
+ :fallback-regions ["ams3"]       ; tried in order when :region doesn't; [] for none
+ :size "s-1vcpu-1gb"              ; what it is created at and ends at: its plan fixes the disk (25 GB), for good
+ :install-size "s-1vcpu-2gb"      ; grown to for the install (CPU and RAM only, the disk kept: the installer needs
+                                  ; 2 GB of RAM), then back to :size; nil: install at :size
+ :image "ubuntu-24-04-x64"        ; what the droplet starts as, before nixos-anywhere erases it
+ :tags ["nixos"]
+ :ssh-key nil                     ; the name of the DO SSH key root may log in with, before the install
+ :identity nil                    ; its private key file here, e.g. "~/.ssh/id_ed25519_protected"
+ :key-source nil                  ; or where the private key is, as "source:key" (CI: "env:PROVISION_SSH_KEY")
+ :credential-source nil           ; where the DO token is, as "source:key"; nil: DIGITALOCEAN_TOKEN
+ :adopt false                     ; go on with a droplet of this name that is there already (a run again)
+ :dir "."                         ; the nixos flake's folder
+ :hosts-file "modules/hosts/digital-ocean/hosts.json"
+ :secrets-file "secrets/{host}.yaml" ; when it exists, .sops.yaml must name the host's recipient
+ :host-config :write              ; :write the host into hosts.json and stage it (here), or only :check that
+                                  ; it is there, committed beforehand (a workflow)
+ :admin-user "admin"              ; who the installed system lets in, to verify it
+ :sites []                        ; HTTPS addresses that must answer 2xx after the install
+ :install-timeout-minutes 40
+ :wait-timeout-minutes 10         ; for the droplet to boot, SSH to answer, a site to be healthy
+ :timeout-minutes 90              ; the main job's limit
+ :summary {:title "NixOS provision"}}

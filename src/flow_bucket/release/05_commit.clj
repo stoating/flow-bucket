@@ -13,22 +13,29 @@
   [{:keys [dir bumped message committer version] :as ctx}]
   (log/step "commit the version files")
   (if (empty? bumped)
-    (log/note {:not-committed "the version files were at the version already"})
+    (log/say {:so (str "nothing to commit: the version files were at " version " already")})
     (let [paragraphs (->> (if (string? message) [message] message)
                           (mapv (partial with-version version)))]
-      (-> (git/add :paths bumped :dir dir)
-          log/spill)
-      (-> (git/commit :message paragraphs :committer committer :dir dir)
-          log/spill)))
+      (log/call git/add {:paths bumped :dir dir}
+                {:trying (str "git add " (log/listed bumped))})
+      (log/call git/commit {:message paragraphs :committer committer :dir dir}
+                {:trying (str "git commit, as " (:name committer))
+                 :found (str "committed " (log/listed bumped) ": " (first paragraphs))})))
   ctx)
+
+(defn- tagged
+  [tag commit]
+  (str "tagged " commit " " tag))
 
 (defn tag-the-commit
   [{:keys [dir tag version committer] :as ctx}]
   (log/step "tag the commit")
-  (-> (git/tag :name tag :message (str "Release " version) :committer committer :dir dir)
-      log/spill)
-  (let [commit (-> (git/head :dir dir)
-                   log/spill)]
+  (log/call git/tag {:name tag :message (str "Release " version) :committer committer :dir dir}
+            {:trying (str "git tag " tag)})
+  (let [commit (log/call git/head {:dir dir}
+                         {:trying "read the commit it tags"
+                          :found (partial tagged tag)
+                          :so "the publish job pushes them, after the deploy"})]
     (assoc ctx :commit commit)))
 
 (defn main

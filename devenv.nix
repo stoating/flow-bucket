@@ -47,7 +47,13 @@ in {
       curl
       git
       lsof
+      openssh # the nixos-provision flow: fb ssh, fb nix anywhere/deploy
       ripgrep
+      rsync
+      # the nixos-provision flow: fb sops
+      age
+      sops
+      ssh-to-age
     ] ++ map (agent: agentPackages.${agent}) agents;
 
     # https://devenv.sh/languages/
