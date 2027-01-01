@@ -64,8 +64,10 @@
 
 (defn- refusal
   [host address]
-  (str "root can't log in to " address ": the droplet already runs NixOS (which refuses root), or isn't one this "
-       "flow made. Nothing was changed: it is not erased. Is " host " the host you meant?"))
+  (str "root can't log in to " address ", so nothing was changed: it is not erased. See the ssh error above; it is "
+       "one of: the SSH key can't be used (\"Load key ...\": the key or the secret holding it is damaged; store it "
+       "again from the file), the droplet wasn't created with this key's DigitalOcean key (:ssh-key), or it already "
+       "runs NixOS, which refuses root (is " host " the host you meant?)."))
 
 (defn check-it-is-not-installed
   [{:keys [host droplet wait-timeout-minutes] :as ctx}]

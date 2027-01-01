@@ -300,7 +300,7 @@
                 before (count (:requests @cloud))]
             (with-redefs [ssh/wait (fn [& _] (b/fail (b/grab nil) "ssh root@203.0.113.7: Permission denied"))
                           nix/anywhere (recording calls :anywhere (constantly []))]
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already runs NixOS.*not erased"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"(?s)not erased.*can't be used.*already runs NixOS"
                                     (run-quietly install/main (assoc made :files-dir "/tmp/files"))))
               (is (= before (count (:requests @cloud))) "no droplet action")
               (is (empty? (:anywhere @calls)) "no install"))))))))
