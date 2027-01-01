@@ -129,7 +129,8 @@
          :price {:install 12.0 :final 12.0}
          :droplet {:id 1000 :size "s-1vcpu-2gb" :address "203.0.113.7" :gateway "203.0.112.1" :prefix-length 20}))
 
-(deftest host-key-stage
+(defn- host-key-stage-with-the-tools
+  []
   (let [made (run-quietly host-key/main (h/context (h/flake!)))
         key-file (io/file (:files-dir made) "etc/ssh/ssh_host_ed25519_key")]
     (testing "standard: the key in a private folder, its pin and recipient in the context, never the key"
@@ -141,6 +142,11 @@
       (is (= (select-keys made [:files-dir :host-key :age-recipient])
              (select-keys (run-quietly host-key/main made) [:files-dir :host-key :age-recipient]))))
     (run-quietly finish/delete-the-private-folder made)))
+
+(deftest host-key-stage
+  (if-not (and (h/on-path? "ssh-keygen") (h/on-path? "ssh-to-age"))
+    (println "host-key-stage: skipped, as ssh-keygen or ssh-to-age isn't on PATH (the devenv shell has both)")
+    (host-key-stage-with-the-tools)))
 
 (deftest host-config-stage
   (let [dir (h/flake!)

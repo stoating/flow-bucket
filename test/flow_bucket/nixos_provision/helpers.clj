@@ -202,6 +202,22 @@
     (git! "." "clone" "-q" remote dir)
     {:dir dir :remote remote}))
 
+(defn- program-in
+  [program dir]
+  (io/file dir program))
+
+(defn- runnable?
+  [^java.io.File file]
+  (.canExecute file))
+
+(defn on-path?
+  "Whether `program` is on PATH: the devenv shell has ssh-keygen and ssh-to-age, a bare CI runner may not."
+  [program]
+  (->> (str/split (or (System/getenv "PATH") "") #":")
+       (map (partial program-in program))
+       (some runnable?)
+       boolean))
+
 (defn identity-file!
   "A private key file whose .pub is the DigitalOcean key (the private part is never read)."
   []
