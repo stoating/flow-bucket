@@ -1,0 +1,202 @@
+# A reusable workflow: deploy a NixOS host's configuration (flow-bucket's
+# nixos-deploy flow), with deploy-rs and magic rollback, in two jobs you approve
+# one after the other:
+#
+# 1. check: pins the node's host key and logs in once, checks the flake,
+#    builds the node's system, and shows what deploying it would change
+#    (deploy-rs --dry-activate: the units it would start, stop or restart).
+#    Nothing changes on the node.
+# 2. deploy, after you read that and approve it: builds the same system again
+#    (a fresh runner), deploys it, and checks the node runs it, healthy, with
+#    its sites answering. When the new system can't confirm it is still
+#    reachable (broken SSH or networking), magic rollback puts the old one back.
+#
+# The calling repository (the nixos flake) keeps a config, e.g.
+# .github/flow/nixos-deploy/ci.edn (defaults in config/nixos-deploy.edn):
+#
+#   {:key-source "env:DEPLOY_SSH_KEY"
+#    :host-keys {"fra1-01" "ssh-ed25519 AAAA..."}      ; public, committed: the pins
+#    :sites {"fra1-01" ["https://staging.zacharyrslade.com/"]}}
+#
+# and calls this workflow by hand:
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         node:
+#           description: The host to deploy, e.g. fra1-01
+#           required: true
+#   jobs:
+#     deploy:
+#       permissions:
+#         contents: read
+#         id-token: write
+#       uses: stoating/flow-bucket/.github/workflows/nixos-deploy.yml@<commit>
+#       with:
+#         config: .github/flow/nixos-deploy/ci.edn
+#         node: ${{ inputs.node }}
+#       secrets:
+#         ssh-key: ${{ secrets.PROVISION_SSH_KEY }}
+#
+# Keep the key in a GitHub environment (`production` by default) that requires
+# your approval and allows only main: both jobs run in it, so each waits for
+# you. The key logs in as the node's deploy user, which has sudo (deploy-rs
+# activates as root): treat it as a root key.
+#
+# The logs and the uploaded context are public in a public repository: they
+# hold no secrets (the key shows as <redacted>), and the host key is public.
+# Keep :logging :standard here.
+#
+# Every action is pinned to a commit, and the code the stages run comes from
+# the flow-bucket commit in uses (the start job learns it from its OIDC token,
+# hence id-token: write): pin uses to a commit too, so that no later push to
+# flow-bucket reaches the key. Only the start job asks for the OIDC token.
+
+name: NixOS deploy
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: The flow's config (.edn, in the calling repository)
+        type: string
+        default: .github/flow/nixos-deploy/ci.edn
+      node:
+        description: The host to deploy, e.g. fra1-01 (the flake's deploy node)
+        type: string
+        required: true
+      environment:
+        description: The GitHub environment holding the key, with its protection rules
+        type: string
+        default: production
+    secrets:
+      ssh-key:
+        description: The private SSH key (no passphrase) the node's deploy user lets in
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      context: ${{ steps.start.outputs.context }}
+      context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
+    steps:
+      # The node comes from a manual run's text field: checked here before it
+      # goes into the overrides (EDN, read as data, never evaluated).
+      - name: Check the node
+        id: node
+        shell: bash
+        env:
+          NODE: ${{ inputs.node }}
+        run: |
+          if ! [[ "$NODE" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+            echo "::error::node must be a host name (lower case, digits and -), e.g. fra1-01"; exit 1
+          fi
+          echo "overrides={:node \"$NODE\"}" >> "$GITHUB_OUTPUT"
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "c326b80cab47680ab9b74b6726f815016c37b96f" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - id: start
+        uses: ./.flow/flow-bucket/.github/actions/_core/start
+        with:
+          flow: nixos-deploy
+          config: ${{ inputs.config }}
+          overrides: ${{ steps.node.outputs.overrides }}
+
+  check:
+    needs: start
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/nixos-deploy/01-check
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.ssh-key }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+          name: flow-context-check
+
+  deploy:
+    needs: [start, check]
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/nixos-deploy/02-deploy
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.ssh-key }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}

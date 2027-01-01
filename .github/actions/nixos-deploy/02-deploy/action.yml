@@ -1,0 +1,34 @@
+# The nixos-deploy flow's deploy job, after its second approval: pin and log in
+# again, build the same system again (a fresh runner; the same commit gives the
+# same store path), deploy it (deploy-rs, magic rollback), and check the node
+# runs it, healthy, with its sites answering. The step using this action passes
+# the SSH key in its env (DEPLOY_SSH_KEY).
+
+name: flow-bucket nixos-deploy deploy
+description: Deploy the node's system with deploy-rs, and check it
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.verify.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: nixos-deploy/01-plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/01-plan
+    - name: nixos-deploy/02-check
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/02-check
+    - name: nixos-deploy/04-deploy
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/04-deploy
+    - name: nixos-deploy/05-verify
+      id: verify
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/05-verify

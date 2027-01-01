@@ -47,7 +47,7 @@ actions, its folder of code (and tests), its defaults. What flows share is in
 `_core/` (the `_` keeps it first), organized by what it does.
 
 ```
-.github/workflows/      checks.yml, mirror.yml, nixos-provision.yml, release.yml: the flows (reusable; GitHub wants them directly in
+.github/workflows/      checks.yml, mirror.yml, nixos-deploy.yml, nixos-provision.yml, release.yml: the flows (reusable; GitHub wants them directly in
                         workflows/), each a start job, then its main jobs; test.yml (CI: this repository's own checks
                         flow, self: true)
 .github/actions/
@@ -55,6 +55,7 @@ actions, its folder of code (and tests), its defaults. What flows share is in
                         tools, the context file), stage (one stage), setup, upload-context
   checks/               one folder per job's part, numbered in run order: 01-run (the stages checks/01-run, 02-report)
   mirror/               01-prepare (mirror/01-prepare), 02-publish (mirror/02-copy, 03-commit, 04-push)
+  nixos-deploy/         01-check (01-plan, 02-check, 03-dry-run), 02-deploy (01-plan, 02-check, 04-deploy, 05-verify)
   nixos-provision/      01-prepare (01-plan, 02-droplet, 04-host-config with :pr: the pull request), 02-install
                         (every stage, after it was merged)
   release/              01-check (release/01-prepare, 02-bump, 03-run-checks, 04-report-checks), 02-commit (01-prepare,
@@ -72,11 +73,13 @@ src/flow_bucket/
   checks/               the checks flow, a file per stage: 01_run, 02_report
   mirror/               the mirror flow: 01_prepare, 02_copy, 03_commit, 04_push
   release/              the release flow: 01_prepare, 02_bump, 03_run_checks, 04_report_checks, 05_commit, 06_push
+  nixos_deploy/         the nixos-deploy flow (a host's NixOS configuration, deploy-rs): 01_plan, 02_check,
+                        03_dry_run, 04_deploy (pauses), 05_verify
   nixos_provision/      the nixos-provision flow (a NixOS droplet from scratch; here, or nixos-provision.yml in two parts):
                         01_plan, 02_droplet, 03_host_key, 04_host_config, 05_check, 06_dns (pauses), 07_install,
                         08_verify, 09_shrink, 10_finish
 config/                 the defaults, on the classpath: _core.edn (every flow), checks.edn, mirror.edn, release.edn,
-                        nixos-provision.edn;
+                        nixos-deploy.edn, nixos-provision.edn;
                         the repository's config goes over them, a manual run's overrides over both
 test/flow_bucket/       mirrors src, one test file per namespace (real git commands and repositories, temporary
                         folders); helpers/ (temp, repos), and a flow's own helpers.clj (mirror/fixture too)

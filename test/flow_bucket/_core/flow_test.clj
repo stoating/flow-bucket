@@ -67,7 +67,7 @@
                    (mapv second))))))
 
 (deftest the-actions-agree
-  (doseq [flow-name ["checks" "mirror" "nixos-provision" "release"]]
+  (doseq [flow-name ["checks" "mirror" "nixos-deploy" "nixos-provision" "release"]]
     (let [files (flow/stages flow-name)
           in-actions (action-stages flow-name)]
       (testing flow-name

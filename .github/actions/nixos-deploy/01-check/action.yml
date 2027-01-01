@@ -1,0 +1,30 @@
+# The nixos-deploy flow's check job: pin the node's host key and log in once,
+# check the flake and build the node's system, then show what deploying would
+# change (deploy-rs --dry-activate), changing nothing. The deploy job waits for
+# a second approval after it. The step using this action passes the SSH key in
+# its env (DEPLOY_SSH_KEY); fun-bucket reads it there, and no stage keeps it.
+
+name: flow-bucket nixos-deploy check
+description: Check and build the node's system, and show what deploying it would change
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.dry-run.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: nixos-deploy/01-plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/01-plan
+    - name: nixos-deploy/02-check
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/02-check
+    - name: nixos-deploy/03-dry-run
+      id: dry-run
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-deploy/03-dry-run

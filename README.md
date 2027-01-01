@@ -93,6 +93,13 @@ output). A later YAML step reads it from the stage action's `context` output:
   caller grants `contents: write` and `id-token: write`, and pins flow-bucket
   (the `@ref` in `uses`) to a tag or commit; flow-bucket's deps.edn pins the
   bucket and fun-bucket it runs with.
+- `nixos-deploy.yml` deploys a NixOS host's configuration with deploy-rs
+  (magic rollback), in two jobs you approve one after the other: `check`
+  pins the node's host key (from the config's `:host-keys`), checks the
+  flake, builds the node's system and shows what deploying it would change
+  (`--dry-activate`); `deploy` builds it again, deploys it, and checks the
+  node runs it, healthy, with its `:sites` answering. Here, `bb flow-run
+  nixos-deploy <config> fra1-01` runs 01–03 and pauses before the deploy.
 - `nixos-provision` (no workflow yet: it runs here) turns a host name into a
   NixOS droplet running the flake's configuration, which `fb nix deploy`
   manages from then on. Run it from the nixos flake with a config such as
