@@ -5,7 +5,8 @@
             [clojure.string :as str]))
 
 (def workflows
-  [".github/workflows/checks.yml" ".github/workflows/mirror.yml" ".github/workflows/release.yml"])
+  [".github/workflows/checks.yml" ".github/workflows/mirror.yml" ".github/workflows/nixos-provision.yml"
+   ".github/workflows/release.yml"])
 
 (def ^:private pin-pattern
   #"(io\.github\.stoating/fun-bucket-cli \{[^}]*:git/sha \")([0-9a-f]{40})(\")")

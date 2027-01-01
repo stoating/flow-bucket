@@ -19,11 +19,18 @@
  :dir "."                         ; the nixos flake's folder
  :hosts-file "modules/hosts/digital-ocean/hosts.json"
  :secrets-file "secrets/{host}.yaml" ; when it exists, .sops.yaml must name the host's recipient
- :host-config :write              ; :write the host into hosts.json and stage it (here), or only :check that
-                                  ; it is there, committed beforehand (a workflow)
+ :host-config :write              ; :write the host into hosts.json and stage it (here); a workflow's prepare
+                                  ; part uses :pr (commit it, push provision/<host>, open a pull request), its
+                                  ; install part :check (it is there, merged beforehand)
+ :pr {:branch "provision/{host}"  ; the pull request :pr opens
+      :base "main"
+      :title "Provision {host}"}
+ :committer {:name "github-actions[bot]"
+             :email "41898282+github-actions[bot]@users.noreply.github.com"}
  :admin-user "admin"              ; who the installed system lets in, to verify it
  :sites []                        ; HTTPS addresses that must answer 2xx after the install
  :install-timeout-minutes 40
  :wait-timeout-minutes 10         ; for the droplet to boot, SSH to answer, a site to be healthy
  :timeout-minutes 90              ; the main job's limit
+ :tools {:clj-kondo ""}           ; the workflow installs Nix itself
  :summary {:title "NixOS provision"}}

@@ -191,6 +191,17 @@
     (git! dir "-c" "user.name=t" "-c" "user.email=t@t" "commit" "-q" "-m" "hosts")
     dir))
 
+(defn flake-with-remote!
+  "As flake!, cloned from a bare remote it was pushed to (main): {:dir :remote}."
+  []
+  (let [origin (flake!)
+        remote (temp-dir "nixos.git")
+        dir (temp-dir "nixos-clone")]
+    (git! "." "init" "-q" "--bare" "-b" "main" remote)
+    (git! origin "push" "-q" remote "main")
+    (git! "." "clone" "-q" remote dir)
+    {:dir dir :remote remote}))
+
 (defn identity-file!
   "A private key file whose .pub is the DigitalOcean key (the private part is never read)."
   []

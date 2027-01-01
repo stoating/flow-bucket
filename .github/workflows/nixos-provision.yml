@@ -1,0 +1,238 @@
+# A reusable workflow: a NixOS droplet on DigitalOcean from scratch (flow-bucket's
+# nixos-provision flow), in two runs with a pull request between them:
+#
+# 1. part: prepare: checks the config, creates the droplet (it costs money from
+#    here), writes its address into the flake's hosts file, pushes that to the
+#    branch provision/<host> and opens a pull request. Nothing is installed.
+# 2. You read and merge the pull request.
+# 3. part: install: on main, with the entry merged, it adopts that droplet,
+#    makes its SSH host key, points <host>.<domain> at it, installs NixOS
+#    (nixos-anywhere: the droplet is erased), checks it, and shrinks it to its
+#    size. From then on, a deploy manages it.
+#
+# The calling repository (the nixos flake) keeps a config, e.g.
+# .github/flow/nixos-provision/ci.edn (defaults in config/nixos-provision.edn):
+#
+#   {:ssh-key "ci-provision"               ; the DigitalOcean SSH key of the CI key below
+#    :key-source "env:PROVISION_SSH_KEY"   ; the flow logs in with it
+#    :admin-user "deploy"}                 ; who the installed system lets the CI key in as
+#
+# and calls this workflow by hand:
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         host:
+#           description: The host, e.g. fra1-02
+#           required: true
+#         part:
+#           description: prepare (droplet and pull request), then install (after merging it)
+#           type: choice
+#           options: [prepare, install]
+#   jobs:
+#     provision:
+#       permissions:
+#         contents: write
+#         pull-requests: write
+#         id-token: write
+#       uses: stoating/flow-bucket/.github/workflows/nixos-provision.yml@<commit>
+#       with:
+#         config: .github/flow/nixos-provision/ci.edn
+#         host: ${{ inputs.host }}
+#         part: ${{ inputs.part }}
+#       secrets:
+#         digitalocean-token: ${{ secrets.DO_TOKEN }}
+#         ssh-key: ${{ secrets.PROVISION_SSH_KEY }}
+#
+# Keep both secrets in a GitHub environment (`production` by default) that
+# requires your approval and allows only main: in a public repository that is
+# what keeps anyone else's run from getting them. The caller names them though
+# they exist only in the environment: a called workflow gets only the secrets
+# passed to it, and the jobs in the environment then get its values.
+#
+# Three jobs; each part's job runs only for its part, with only what it needs:
+#
+# - start: _core/start builds the context, with the host and the part's
+#   overrides: {:host-config :pr :adopt true} (a prepare run again goes on
+#   with the droplet it made), or {:host-config :check :adopt true}.
+# - prepare, in the environment: may push and open pull requests (the run's
+#   own token); has the DigitalOcean token, not the SSH key.
+# - install, in the environment: reads the repository only; installs Nix (the
+#   build, nixos-anywhere, ssh-to-age); has the DigitalOcean token and the SSH
+#   key. The host's private key exists only in this job, in a private folder
+#   outside what is uploaded, and is deleted by the last stage.
+#
+# The logs and the uploaded context are public in a public repository. They hold
+# no secrets (the tokens and keys show as <redacted>; the context never has one),
+# but they show the droplet's address and the host's public key, which the
+# hosts file and DNS publish anyway. Keep :logging :standard here.
+#
+# Every action is pinned to a commit, and the code the stages run comes from
+# the flow-bucket commit in uses (the start job learns it from its OIDC token,
+# hence id-token: write): pin uses to a commit too, so that no later push to
+# flow-bucket reaches the secrets. Only the start job asks for the OIDC token.
+
+name: NixOS provision
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: The flow's config (.edn, in the calling repository)
+        type: string
+        default: .github/flow/nixos-provision/ci.edn
+      host:
+        description: The host, e.g. fra1-02 (lower case, digits and -)
+        type: string
+        required: true
+      part:
+        description: prepare (the droplet and a pull request adding it) or install (after merging it)
+        type: string
+        required: true
+      environment:
+        description: The GitHub environment holding the secrets, with its protection rules
+        type: string
+        default: production
+    secrets:
+      digitalocean-token:
+        description: A DigitalOcean API token scoped to droplets, their actions, SSH keys, sizes and domain records
+        required: true
+      ssh-key:
+        description: The private SSH key (no passphrase) the new droplet lets root in with, and the system lets in
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      context: ${{ steps.start.outputs.context }}
+      context-edn: ${{ steps.start.outputs.context-edn }}
+      flow-bucket-repository: ${{ steps.flow-bucket.outputs.repository }}
+      flow-bucket-sha: ${{ steps.flow-bucket.outputs.sha }}
+    steps:
+      # The host and the part come from a manual run's text fields: checked here
+      # before they go into the overrides (EDN, read as data, never evaluated).
+      - name: Check the host and the part
+        id: part
+        shell: bash
+        env:
+          HOST: ${{ inputs.host }}
+          PART: ${{ inputs.part }}
+        run: |
+          if ! [[ "$HOST" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+            echo "::error::host must be a host name (lower case, digits and -), e.g. fra1-02"; exit 1
+          fi
+          case "$PART" in
+            prepare) echo "overrides={:host \"$HOST\" :host-config :pr :adopt true}" >> "$GITHUB_OUTPUT" ;;
+            install) echo "overrides={:host \"$HOST\" :host-config :check :adopt true}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::part must be prepare or install"; exit 1 ;;
+          esac
+      # GitHub tells a called workflow nothing about itself: fun-bucket's
+      # `fb github workflow-commit` reads its repository and commit from this
+      # job's OIDC token (hence id-token: write), and the stages run from there.
+      # fb comes from the fun-bucket commit deps.edn pins: `bb pin:sync` writes
+      # it here, `bb pin:check` (CI) fails when the two differ.
+      - name: Install babashka
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          bb: 1.13.229
+      - name: Find flow-bucket's commit
+        id: flow-bucket
+        env:
+          FUN_BUCKET_CLI: '{:deps {io.github.stoating/fun-bucket-cli {:git/url "https://github.com/stoating/fun-bucket.git" :git/sha "c326b80cab47680ab9b74b6726f815016c37b96f" :deps/root "cli"}}}'
+        run: bb -Sdeps "$FUN_BUCKET_CLI" -m fun-bucket.cli.core github workflow-commit --set-output
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ steps.flow-bucket.outputs.repository }}
+          ref: ${{ steps.flow-bucket.outputs.sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - id: start
+        uses: ./.flow/flow-bucket/.github/actions/_core/start
+        with:
+          flow: nixos-provision
+          config: ${{ inputs.config }}
+          overrides: ${{ steps.part.outputs.overrides }}
+
+  prepare:
+    needs: start
+    if: ${{ inputs.part == 'prepare' }}
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # The run's token stays in this checkout's git config, for the push to provision/<host>.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/nixos-provision/01-prepare
+        env:
+          DIGITALOCEAN_TOKEN: ${{ secrets.digitalocean-token }}
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}
+
+  install:
+    needs: start
+    if: ${{ inputs.part == 'install' }}
+    runs-on: ${{ fromJSON(needs.start.outputs.context)['runs-on'] }}
+    timeout-minutes: ${{ fromJSON(needs.start.outputs.context)['timeout-minutes'] }}
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out flow-bucket
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ needs.start.outputs.flow-bucket-repository }}
+          ref: ${{ needs.start.outputs.flow-bucket-sha }}
+          path: .flow/flow-bucket
+          persist-credentials: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # ssh-to-age derives the host's age recipient (stage 3), at the version the flake's lock pins.
+      - name: Install ssh-to-age
+        run: nix profile install --inputs-from . nixpkgs#ssh-to-age
+      - uses: ./.flow/flow-bucket/.github/actions/_core/resume
+        with:
+          context: ${{ needs.start.outputs.context }}
+          context-edn: ${{ needs.start.outputs.context-edn }}
+          cache: "false"
+      - uses: ./.flow/flow-bucket/.github/actions/nixos-provision/02-install
+        env:
+          DIGITALOCEAN_TOKEN: ${{ secrets.digitalocean-token }}
+          PROVISION_SSH_KEY: ${{ secrets.ssh-key }}
+      - name: Upload the context
+        if: ${{ !cancelled() }}
+        uses: ./.flow/flow-bucket/.github/actions/_core/upload-context
+        with:
+          job-status: ${{ job.status }}

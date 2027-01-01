@@ -1,0 +1,60 @@
+# The nixos-provision flow's install part (a workflow run with part: install,
+# after the prepare part's pull request was merged): every stage, straight
+# through, on the droplet the prepare part made (:adopt) and the hosts file
+# entry merged (:host-config :check). The host key is made here and lives only
+# in this job. The step using this action passes the DigitalOcean token and
+# the SSH key in its env (DIGITALOCEAN_TOKEN, PROVISION_SSH_KEY); fun-bucket
+# reads them there, and no stage keeps them.
+
+name: flow-bucket nixos-provision install
+description: Install NixOS on the droplet the prepare part made, check it, and shrink it to its size
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.finish.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: nixos-provision/01-plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/01-plan
+    - name: nixos-provision/02-droplet
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/02-droplet
+    - name: nixos-provision/03-host-key
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/03-host-key
+    - name: nixos-provision/04-host-config
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/04-host-config
+    - name: nixos-provision/05-check
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/05-check
+    - name: nixos-provision/06-dns
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/06-dns
+    - name: nixos-provision/07-install
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/07-install
+    - name: nixos-provision/08-verify
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/08-verify
+    - name: nixos-provision/09-shrink
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/09-shrink
+    - name: nixos-provision/10-finish
+      id: finish
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/10-finish

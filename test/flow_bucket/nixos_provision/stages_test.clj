@@ -3,6 +3,7 @@
    the flake. The host key and its recipient are made by the real ssh-keygen and ssh-to-age; what would reach a
    machine (ssh, nixos-anywhere) or take minutes (nix) is replaced, and the calls kept to look at."
   (:require [bucket :as b]
+            [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -19,6 +20,7 @@
             [flow-bucket.nixos-provision.09-shrink :as shrink]
             [flow-bucket.nixos-provision.10-finish :as finish]
             [flow-bucket.nixos-provision.helpers :as h]
+            [fun-bucket.github.core :as github]
             [fun-bucket.http.core :as http]
             [fun-bucket.nix.core :as nix]
             [fun-bucket.ssh.core :as ssh]))
@@ -92,7 +94,7 @@
         (testing "edge: a host already in the hosts file, or not there when only checked"
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"fra1-01 is in the hosts file already"
                                 (run-quietly plan/main (h/context (h/flake!) :host "fra1-01"))))
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"commit it first"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"run the prepare part first"
                                 (run-quietly plan/main (h/context (h/flake!) :host-config :check)))))
         (testing "edge: a bad config names every problem"
           (let [problem (try (run-quietly plan/main (h/context (h/flake!) :host "Fra1_02" :identity nil))
@@ -170,6 +172,61 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"(?s)must name the host's recipient.*&fra1-02 age1x"
                             (run-quietly host-config/main ctx))))))
 
+(defn- github-answers
+  "A stand-in for github/api: no open pull request yet, then the one opened."
+  [open {:keys [method]}]
+  (if (= "POST" method)
+    {:number 12 :html_url "https://github.com/o/nixos/pull/12"}
+    open))
+
+(deftest host-config-opens-a-pull-request
+  (let [{:keys [dir remote]} (h/flake-with-remote!)
+        ctx (-> (h/context dir :host-config :pr) with-a-droplet
+                (assoc :secrets-file "secrets/fra1-02.yaml" :age-recipient "age1x" :region "fra1"))
+        calls (atom {})]
+    (with-redefs [github/run-info (recording calls :run-info (constantly {:repository "o/nixos"
+                                                                          :url "https://github.com/o/nixos/actions/runs/1"}))
+                  github/api (recording calls :api (partial github-answers []))]
+      (let [done (run-quietly host-config/main ctx)]
+        (testing "standard: the entry committed and pushed to provision/<host>, as the bot; main untouched"
+          (is (str/includes? (git! remote "show" "provision/fra1-02:modules/hosts/digital-ocean/hosts.json")
+                             "\"fra1-02\""))
+          (is (= "Provision fra1-02" (str/trim (git! remote "log" "-1" "--format=%s" "provision/fra1-02"))))
+          (is (= "github-actions[bot]" (str/trim (git! remote "log" "-1" "--format=%cn" "provision/fra1-02"))))
+          (is (not (str/includes? (git! remote "show" "main:modules/hosts/digital-ocean/hosts.json") "fra1-02"))))
+        (testing "standard: it looked for an open pull request, then opened one into main"
+          (is (= ["/repos/o/nixos/pulls?state=open&head=o:provision/fra1-02" "/repos/o/nixos/pulls"]
+                 (mapv :path (:api @calls))))
+          (is (= {:title "Provision fra1-02" :head "provision/fra1-02" :base "main"}
+                 (-> @calls :api last :body (json/read-str :key-fn keyword) (select-keys [:title :head :base]))))
+          (is (str/includes? (-> @calls :api last :body) "part: install"))
+          (is (= {:number 12 :url "https://github.com/o/nixos/pull/12" :branch "provision/fra1-02"}
+                 (:pull-request done))))))
+    (testing "standard: a run again (a fresh checkout, as in a workflow) pushes again, finds the open pull request and opens no second one"
+      (let [again (atom {})
+            fresh (temp-dir "nixos-again")]
+        (git! "." "clone" "-q" remote fresh)
+        (with-redefs [github/run-info (recording again :run-info (constantly {:repository "o/nixos"
+                                                                              :url "https://github.com/o/nixos/actions/runs/2"}))
+                      github/api (recording again :api (partial github-answers [{:number 12
+                                                                                 :html_url "https://github.com/o/nixos/pull/12"}]))]
+          (run-quietly host-config/main (assoc ctx :dir fresh))
+          (is (= 1 (count (:api @again))) "only the look")
+          (is (= "Provision fra1-02" (str/trim (git! remote "log" "-1" "--format=%s" "provision/fra1-02")))))))
+    (testing "edge: not in a workflow run, :pr stops"
+      (with-redefs [github/run-info (recording calls :run-info (constantly {:repository "local"}))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"from a workflow run"
+                              (run-quietly host-config/main (-> (h/context (:dir (h/flake-with-remote!)) :host-config :pr)
+                                                                with-a-droplet
+                                                                (assoc :secrets-file "secrets/fra1-02.yaml")))))))
+    (testing "edge: a host with secrets isn't provisioned from a workflow"
+      (let [{:keys [dir]} (h/flake-with-remote!)]
+        (io/make-parents (io/file dir "secrets/x"))
+        (spit (io/file dir "secrets/fra1-02.yaml") "sops: {}\n")
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"can't provision it yet"
+                              (run-quietly host-config/main (-> (h/context dir :host-config :pr) with-a-droplet
+                                                                (assoc :secrets-file "secrets/fra1-02.yaml")))))))))
+
 (deftest check-stage
   (let [dir (h/flake!)
         calls (atom {})]
@@ -226,7 +283,21 @@
                 (is (= "active" (get-in @cloud [:droplets 1000 :status]))))))))
       (testing "edge: not a phase"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a phase"
-                              (run-quietly install/main ctx "format")))))))
+                              (run-quietly install/main ctx "format"))))))
+  (testing "edge: a droplet that refuses root (one running NixOS already) is left alone: not grown, not erased"
+    (let [cloud (atom (h/account))
+          calls (atom {})]
+      (h/with-digitalocean
+        cloud
+        (fn []
+          (let [made (run-quietly droplet/main (run-quietly plan/main (h/context (h/flake!))))
+                before (count (:requests @cloud))]
+            (with-redefs [ssh/wait (fn [& _] (b/fail (b/grab nil) "ssh root@203.0.113.7: Permission denied"))
+                          nix/anywhere (recording calls :anywhere (constantly []))]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already runs NixOS.*not erased"
+                                    (run-quietly install/main (assoc made :files-dir "/tmp/files"))))
+              (is (= before (count (:requests @cloud))) "no droplet action")
+              (is (empty? (:anywhere @calls)) "no install"))))))))
 
 (deftest verify-stage
   (let [ctx (-> (h/context (h/flake!) :sites ["https://fra1-02.stoating.com/"])
@@ -275,7 +346,8 @@
               (is (= [["shutdown" nil nil] ["resize" "s-1vcpu-1gb" false] ["power_on" nil nil]]
                      (->> (drop before (:requests @cloud)) (keep :body) (filter :type) (mapv (juxt :type :size :disk)))))
               (is (= "active" (get-in @cloud [:droplets 1000 :status])))
-              (is (= 2 (count (:wait @calls))) "root's wait before the install, the admin's after the shrink"))
+              (is (= 3 (count (:wait @calls)))
+                  "root's check and its wait after the grow, before the install; the admin's after the shrink"))
             (testing "standard: nothing to do when it is :size already"
               (let [after (count (:requests @cloud))]
                 (run-quietly shrink/main shrunk)

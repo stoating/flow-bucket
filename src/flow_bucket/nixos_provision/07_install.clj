@@ -1,7 +1,8 @@
 (ns flow-bucket.nixos-provision.07-install
-  "Stage 7 of the nixos-provision flow: grow the droplet to :install-size (CPU and RAM only: the disk stays that of
-   :size, so stage 9 can shrink it back), then erase it and install the flake's NixOS on it, with the host key from
-   stage 3 (nixos-anywhere, about ten minutes). It waits for root's SSH first. An install that failed part
+  "Stage 7 of the nixos-provision flow: check the droplet isn't installed yet (root can log in: a NixOS host refuses
+   root, so an existing host named by mistake is left alone, untouched), grow it to :install-size (CPU and RAM only:
+   the disk stays that of :size, so stage 9 can shrink it back), then erase it and install the flake's NixOS on it,
+   with the host key from stage 3 (nixos-anywhere, about ten minutes). An install that failed part
    way goes on with the phases it names: bb flow-run nixos-provision --from nixos-provision/07-install disko
    install reboot (kexec is done once the installer runs)."
   (:require [flow-bucket.log :as log]
@@ -61,6 +62,25 @@
   [now]
   (str "droplet " (:id now) " is " (:status now) ", at " (:size_slug now)))
 
+(defn- refusal
+  [host address]
+  (str "root can't log in to " address ": the droplet already runs NixOS (which refuses root), or isn't one this "
+       "flow made. Nothing was changed: it is not erased. Is " host " the host you meant?"))
+
+(defn check-it-is-not-installed
+  [{:keys [host droplet wait-timeout-minutes] :as ctx}]
+  (log/step "check the droplet is not installed yet (only a fresh one lets root in)")
+  (let [answered (log/call ssh/wait (merge (key-access ctx)
+                                           {:host (root-at ctx)
+                                            :accept-new-host-key true
+                                            :timeout-ms (minutes wait-timeout-minutes)})
+                           {:trying (str "ssh " (root-at ctx) ", for up to " wait-timeout-minutes " minutes")
+                            :found "root can log in: it is the fresh droplet, not yet installed"
+                            :keep-going true})]
+    (when (nil? answered)
+      (throw (ex-info (refusal host (:address droplet)) {})))
+    ctx))
+
 (defn grow-for-the-installer
   [{:keys [droplet install-size wait-timeout-minutes] :as ctx}]
   (log/step (str "grow the droplet to " install-size " for the installer, CPU and RAM only (the disk is kept)"))
@@ -115,6 +135,7 @@
   [ctx & phases]
   (-> ctx
       (take-the-phases phases)
+      check-it-is-not-installed
       grow-for-the-installer
       wait-for-ssh
       install-nixos))

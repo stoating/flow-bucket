@@ -1,0 +1,31 @@
+# The nixos-provision flow's prepare part (a workflow run with part: prepare):
+# check the config, create the droplet, and open a pull request adding it to
+# the hosts file (:host-config :pr). Nothing is installed: merge the pull
+# request, then run the install part. The step using this action passes the
+# DigitalOcean token and the run's token in its env (DIGITALOCEAN_TOKEN,
+# GITHUB_TOKEN); fun-bucket reads them there, and no stage keeps them.
+
+name: flow-bucket nixos-provision prepare
+description: Check, create the droplet, and open a pull request adding it to the hosts file
+
+outputs:
+  context:
+    description: The context, as JSON
+    value: ${{ steps.host-config.outputs.context }}
+
+runs:
+  using: composite
+  steps:
+    - name: nixos-provision/01-plan
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/01-plan
+    - name: nixos-provision/02-droplet
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/02-droplet
+    - name: nixos-provision/04-host-config
+      id: host-config
+      uses: ./.flow/flow-bucket/.github/actions/_core/stage
+      with:
+        stage: nixos-provision/04-host-config
