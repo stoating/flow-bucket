@@ -79,8 +79,10 @@
 (defn find-the-generation
   [{:keys [node rollback] :as ctx}]
   (log/step (str "find the generation to roll " node " back to"))
-  (let [generations (->> (log/call ssh/run (assoc (pinned ctx) :command ["nix-env" "-p" profile "--list-generations"])
-                                   {:trying (str "nix-env -p " profile " --list-generations")
+  ;; sudo: nix-env takes the profile's lock, which only root can
+  (let [generations (->> (log/call ssh/run (assoc (pinned ctx)
+                                                  :command ["sudo" "nix-env" "-p" profile "--list-generations"])
+                                   {:trying (str "sudo nix-env -p " profile " --list-generations")
                                     :found generations-found})
                          (keep parsed-generation))
         target (target-of rollback generations)]

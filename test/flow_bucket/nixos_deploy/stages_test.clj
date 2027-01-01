@@ -110,6 +110,9 @@
                   ssh/run (recording calls :run (partial node-answers {}))]
       (testing "standard: true: the generation before the current one, its system; nothing checked or built"
         (let [found (run-quietly check/main (assoc ctx :rollback true))]
+          (is (= ["sudo" "nix-env" "-p" "/nix/var/nix/profiles/system" "--list-generations"]
+                 (-> @calls :run first :command))
+              "as root: nix-env takes the profile's lock")
           (is (= 40 (:generation found)))
           (is (= "/nix/store/generation-40" (:system found)))
           (is (empty? (:flake-check @calls)))
