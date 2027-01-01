@@ -27,8 +27,8 @@
   (let [activate (str profile "-" generation "-link/bin/switch-to-configuration")]
     (log/call ssh/run (assoc (pinned ctx) :command ["sudo" activate "dry-activate"] :stream true)
               {:trying (str "sudo " activate " dry-activate")
-               :found (str "the dry run, above: the units it would start, stop or restart "
-                           "(none listed: none)")
+               :found (str "the dry run, above: each \"would ...\" line names units it would start, stop, "
+                           "restart or reload; with none, none would")
                :so (str "nothing changed on " node ". Read it; the rollback is the next stage "
                         "(here: bb flow-run nixos-deploy --from nixos-deploy/04-deploy; "
                         "in a workflow: approve the deploy job)")}))
@@ -48,8 +48,8 @@
                                :timeout-ms (* deploy-timeout-minutes 60 1000)})
             {:trying (str "deploy-rs --dry-activate to " node "." domain
                           " (copies the system there, activates nothing)")
-             :found (str "the dry run, above: the paths it copied, and the units it would start, stop or restart "
-                         "(none listed: none)")
+             :found (str "the dry run, above: the paths it copied, and each \"would ...\" line names units it "
+                         "would start, stop, restart or reload; with none, none would")
              :so (str "nothing changed on " node ". Read it; the deploy is the next stage "
                       "(here: bb flow-run nixos-deploy --from nixos-deploy/04-deploy; "
                       "in a workflow: approve the deploy job)")})

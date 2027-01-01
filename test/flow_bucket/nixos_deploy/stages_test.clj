@@ -49,8 +49,8 @@
     (cond
       (some #{"hostname"} command) ["fra1-01"]
       (some #{"--list-generations"} command) listed
-      (and (some #{"readlink"} command) (re-find #"system-(\d+)-link" last-word))
-      [(str "/nix/store/generation-" (second (re-find #"system-(\d+)-link" last-word)))]
+      (and (some #{"readlink"} command) (re-find #"system-(\d+)-link/nixos-version" last-word))
+      [(str "/nix/store/generation-" (second (re-find #"system-(\d+)-link" last-word)) "/nixos-version")]
       (some #{"readlink"} command) [running]
       (some #{"is-system-running"} command) [state]
       (some #{"--failed"} command) failed
@@ -114,7 +114,10 @@
                  (-> @calls :run first :command))
               "as root: nix-env takes the profile's lock")
           (is (= 40 (:generation found)))
-          (is (= "/nix/store/generation-40" (:system found)))
+          (is (= "/nix/store/generation-40" (:system found))
+              "the system itself, past deploy-rs's activatable wrapper: what /run/current-system shows")
+          (is (= ["readlink" "-f" "/nix/var/nix/profiles/system-40-link/nixos-version"]
+                 (-> @calls :run second :command)))
           (is (empty? (:flake-check @calls)))
           (is (empty? (:build @calls)))))
       (testing "standard: a number: that generation"

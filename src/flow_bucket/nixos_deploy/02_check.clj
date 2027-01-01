@@ -72,9 +72,18 @@
       (->> generations (filter (partial earlier? current)) (sort-by :number) last)
       (->> generations (filter (partial numbered? rollback)) first))))
 
+(def ^:private version-file
+  "A file every NixOS system holds: resolved through a generation's link, it leads to the system itself, past
+   deploy-rs's activatable wrapper (which the link points at), the same path /run/current-system does."
+  "/nixos-version")
+
+(defn- system-of
+  [resolved]
+  (subs resolved 0 (- (count resolved) (count version-file))))
+
 (defn- path-found
   [lines]
-  (str "its system: " (first lines)))
+  (str "its system: " (system-of (first lines))))
 
 (defn find-the-generation
   [{:keys [node rollback] :as ctx}]
@@ -94,11 +103,14 @@
     (when (:current target)
       (throw (ex-info (str "generation " (:number target) " is the current one: nothing to roll back") {})))
     (let [link (str profile "-" (:number target) "-link")
-          path (first (log/call ssh/run (assoc (pinned ctx) :command ["readlink" "-f" link])
-                                {:trying (str "readlink -f " link)
-                                 :found path-found
-                                 :so (str "rolling back to generation " (generation-text target))}))]
-      (assoc ctx :system path :generation (:number target)))))
+          resolved (first (log/call ssh/run (assoc (pinned ctx) :command ["readlink" "-f" (str link version-file)])
+                                    {:trying (str "readlink -f " link version-file " (the system, past deploy-rs's "
+                                                  "wrapper)")
+                                     :found path-found
+                                     :so (str "rolling back to generation " (generation-text target))}))]
+      (when-not (and resolved (.endsWith ^String resolved version-file))
+        (throw (ex-info (str "generation " (:number target) " has no " version-file ": is it a NixOS system?") {})))
+      (assoc ctx :system (system-of resolved) :generation (:number target)))))
 
 (defn build-the-system
   [{:keys [dir node rollback] :as ctx}]
